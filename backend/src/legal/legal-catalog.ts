@@ -1,0 +1,206 @@
+export type LegalDocumentSourceType = 'REFERENCE_DOCX' | 'PREPRODUCTION_NOTICE';
+
+export interface LegalDocumentMeta {
+  slug: string;
+  title: string;
+  shortTitle: string;
+  version: string;
+  updatedAt: string;
+  status: 'PREPRODUCTION';
+  sourceType: LegalDocumentSourceType;
+  audience: 'ALL' | 'BUYER' | 'SELLER' | 'DELIVERY_PARTNER';
+  route: string;
+}
+
+export const LEGAL_DOCUMENTS_CATALOG: readonly LegalDocumentMeta[] = [
+  {
+    slug: 'mentions-legales',
+    title: 'Mentions légales',
+    shortTitle: 'Mentions légales',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'PREPRODUCTION_NOTICE',
+    audience: 'ALL',
+    route: '/legal/mentions-legales',
+  },
+  {
+    slug: 'cgu',
+    title: "Conditions Générales d'Utilisation (CGU)",
+    shortTitle: 'CGU',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'PREPRODUCTION_NOTICE',
+    audience: 'ALL',
+    route: '/legal/cgu',
+  },
+  {
+    slug: 'cgv',
+    title: 'Conditions Générales de Vente (CGV)',
+    shortTitle: 'CGV',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'BUYER',
+    route: '/legal/cgv',
+  },
+  {
+    slug: 'confidentialite',
+    title: 'Politique de confidentialité et données personnelles',
+    shortTitle: 'Confidentialité',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'PREPRODUCTION_NOTICE',
+    audience: 'ALL',
+    route: '/legal/confidentialite',
+  },
+  {
+    slug: 'cookies',
+    title: 'Politique de gestion des cookies et traceurs',
+    shortTitle: 'Cookies',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'PREPRODUCTION_NOTICE',
+    audience: 'ALL',
+    route: '/legal/cookies',
+  },
+  {
+    slug: 'contrat-vendeur',
+    title: "Contrat d'adhésion vendeur",
+    shortTitle: 'Contrat vendeur',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'SELLER',
+    route: '/legal/contrat-vendeur',
+  },
+  {
+    slug: 'commissions-retraits',
+    title: 'Politique de commissions, portefeuille vendeur et retraits',
+    shortTitle: 'Commissions & retraits',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'SELLER',
+    route: '/legal/commissions-retraits',
+  },
+  {
+    slug: 'produits-interdits',
+    title: 'Charte des produits autorisés et interdits',
+    shortTitle: 'Produits interdits',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'SELLER',
+    route: '/legal/produits-interdits',
+  },
+  {
+    slug: 'livraison',
+    title: 'Politique de livraison',
+    shortTitle: 'Livraison',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'BUYER',
+    route: '/legal/livraison',
+  },
+  {
+    slug: 'partenaires-livraison',
+    title: 'Conditions partenaires de livraison (livreurs & agences)',
+    shortTitle: 'Partenaires livraison',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'DELIVERY_PARTNER',
+    route: '/legal/partenaires-livraison',
+  },
+  {
+    slug: 'remboursements',
+    title: 'Politique de retours et remboursements',
+    shortTitle: 'Retours & remboursements',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'BUYER',
+    route: '/legal/remboursements',
+  },
+  {
+    slug: 'annulation',
+    title: "Politique d'annulation des commandes",
+    shortTitle: 'Annulation',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'BUYER',
+    route: '/legal/annulation',
+  },
+  {
+    slug: 'litiges',
+    title: 'Politique de gestion des réclamations et litiges',
+    shortTitle: 'Litiges & réclamations',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'ALL',
+    route: '/legal/litiges',
+  },
+  {
+    slug: 'protection-transactions',
+    title: 'Règlement de protection des transactions (48h)',
+    shortTitle: 'Protection transactions',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'ALL',
+    route: '/legal/protection-transactions',
+  },
+  {
+    slug: 'facturation-justificatifs',
+    title: 'Règles de facturation et justificatifs numériques',
+    shortTitle: 'Facturation & justificatifs',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'REFERENCE_DOCX',
+    audience: 'ALL',
+    route: '/legal/facturation-justificatifs',
+  },
+  {
+    slug: 'kyc',
+    title: "Politique de vérification d'identité (KYC) et certification",
+    shortTitle: 'Vérification KYC',
+    version: '2026-11-23-preprod',
+    updatedAt: '2026-11-23',
+    status: 'PREPRODUCTION',
+    sourceType: 'PREPRODUCTION_NOTICE',
+    audience: 'SELLER',
+    route: '/legal/kyc',
+  },
+] as const;
+
+export const LEGAL_DOCUMENTS_BY_SLUG: Record<string, LegalDocumentMeta> = Object.fromEntries(
+  LEGAL_DOCUMENTS_CATALOG.map((doc) => [doc.slug, doc]),
+);
+
+export const LEGAL_ACCEPTANCE_CONTEXTS = [
+  'REGISTRATION',
+  'CHECKOUT',
+  'KYC',
+  'SELLER_ONBOARDING',
+  'MANUAL',
+] as const;
+
+export type LegalAcceptanceContext = (typeof LEGAL_ACCEPTANCE_CONTEXTS)[number];
