@@ -5,6 +5,8 @@ import { randomUUID } from 'crypto';
 import { EmailOutboxService } from './email-outbox.service';
 import { MailService } from './mail.service';
 import { MailPermanentError, sanitizeErrorMessage } from './mail-provider';
+import { TrackingService } from '../tracking/tracking.service';
+import { MonitoringService } from '../monitoring/monitoring.service';
 
 /**
  * Worker asynchrone PostgreSQL pour `EmailOutbox`.
@@ -29,6 +31,8 @@ export class EmailOutboxWorker implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly outbox: EmailOutboxService,
     private readonly mail: MailService,
+    private readonly tracking: TrackingService,
+    private readonly monitoring: MonitoringService,
     config: ConfigService,
   ) {
     const rawEnabled = config.get<string>('EMAIL_OUTBOX_WORKER_ENABLED');
@@ -66,9 +70,26 @@ export class EmailOutboxWorker implements OnModuleInit, OnModuleDestroy {
       for (const item of batch) {
         await this.processItem(item);
       }
+      // Battement de cœur : prouve que le worker tourne encore.
+      await this.monitoring.beat(
+        'email-outbox',
+        {
+          intervalMs: this.pollIntervalMs,
+          processed: batch.length,
+        },
+        this.workerId,
+      );
       return batch.length;
     } catch (err) {
       this.logger.error(`[outbox-worker] erreur cycle : ${sanitizeErrorMessage(err)}`);
+      await this.monitoring.beat(
+        'email-outbox',
+        {
+          intervalMs: this.pollIntervalMs,
+          error: sanitizeErrorMessage(err),
+        },
+        this.workerId,
+      );
       return 0;
     } finally {
       this.running = false;
@@ -82,6 +103,7 @@ export class EmailOutboxWorker implements OnModuleInit, OnModuleDestroy {
       text?: string;
     };
 
+    const startedAt = Date.now();
     try {
       const channel = item.channel === 'SYSTEM' ? 'system' : 'activity';
       const result = await this.mail.sendPrepared({
@@ -97,6 +119,19 @@ export class EmailOutboxWorker implements OnModuleInit, OnModuleDestroy {
       this.logger.log(
         `[outbox] SENT id=${item.id} event=${item.eventType} provider=${result.provider} attempts=${item.attempts}`,
       );
+      await this.tracking.record({
+        kind: 'email.sent',
+        label: `${item.eventType} → ${item.recipient}`,
+        durationMs: Date.now() - startedAt,
+        actorRole: 'SYSTEM',
+        targetType: 'email',
+        targetId: item.id,
+        context: {
+          eventType: item.eventType,
+          provider: result.provider,
+          attempts: item.attempts,
+        },
+      });
     } catch (err) {
       const permanent = err instanceof MailPermanentError;
       const sanitized = sanitizeErrorMessage(err);
@@ -109,6 +144,22 @@ export class EmailOutboxWorker implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(
         `[outbox] ${nextStatus} id=${item.id} event=${item.eventType} attempts=${item.attempts}/${item.maxAttempts} reason=${sanitized}`,
       );
+      await this.tracking.record({
+        kind: nextStatus === 'DEAD' ? 'email.dead' : 'email.retry',
+        label: `${item.eventType} → ${item.recipient}`,
+        durationMs: Date.now() - startedAt,
+        actorRole: 'SYSTEM',
+        targetType: 'email',
+        targetId: item.id,
+        errorCode: permanent ? 'PERMANENT_ERROR' : 'SEND_ERROR',
+        errorMessage: sanitized,
+        context: {
+          eventType: item.eventType,
+          attempts: item.attempts,
+          maxAttempts: item.maxAttempts,
+          permanent,
+        },
+      });
     }
   }
 }

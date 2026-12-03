@@ -1,5 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
-import { BoutiqueStatus } from '@prisma/client';
+import { BoutiqueStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProductsService } from '../products/products.service';
 import { SellerEligibilityService } from '../common/services/seller-eligibility.service';
@@ -40,6 +40,47 @@ export interface SearchCategoryHit {
   productsCount: number;
 }
 
+/** Critères de tri des produits — appliqués par la base, pas dans le navigateur. */
+export type SearchSort = 'relevance' | 'price_asc' | 'price_desc' | 'name_asc';
+
+/** Pagination + tri demandés sur une recherche. */
+export interface SearchOptions {
+  /** Page demandée (1 = première page). */
+  page?: number;
+  /** Nombre de produits par page. */
+  limit?: number;
+  /** Critère de tri. */
+  sort?: SearchSort;
+}
+
+/** Pagination renvoyée avec les résultats produits. */
+export interface SearchPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+/** Nombre de produits par page — borne haute pour ne jamais faire tomber la base. */
+const MAX_LIMIT = 48;
+/** Nombre de produits par page par défaut (historique : 12). */
+const DEFAULT_LIMIT = 12;
+
+/** Tri validés — toute valeur inconnue retombe sur « relevance ». */
+const SORT_VALUES: SearchSort[] = ['relevance', 'price_asc', 'price_desc', 'name_asc'];
+
+/**
+ * Ordres de tri SQL — un par critère, tous avec un second critère stable
+ * (`createdAt`) pour que deux produits au même prix ne changent pas de place
+ * d'une page à l'autre.
+ */
+const PRODUCT_ORDER: Record<SearchSort, Prisma.ProductOrderByWithRelationInput[]> = {
+  relevance: [{ createdAt: 'desc' }],
+  price_asc: [{ price: 'asc' }, { createdAt: 'desc' }],
+  price_desc: [{ price: 'desc' }, { createdAt: 'desc' }],
+  name_asc: [{ name: 'asc' }, { createdAt: 'desc' }],
+};
+
 /**
  * Moteur de recherche globale (accueil client).
  * --------------------------------------------------------------------------
@@ -58,19 +99,51 @@ export class SearchService {
 
   /**
    * Recherche globale : boutiques + produits + catégories (boutiques ACTIVE uniquement).
-   * `q` tronqué à 100 caractères ; résultats plafonnés pour rester rapide.
+   *
+   * `q` tronqué à 100 caractères ; les **produits** sont paginés et triés par
+   * la base (avant : 12 résultats fixes, triés dans le navigateur — impossible
+   * de voir la suite). Boutiques et catégories restent des listes d'annuaire
+   * (8 et 6), par nature non paginées.
    */
-  async search(q: string) {
+  async search(q: string, options: SearchOptions = {}) {
     const query = q.replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, 100);
-    if (!query) return { boutiques: [], produits: [], categories: [] };
+    const page = Math.max(1, Math.floor(options.page ?? 1));
+    const limit = Math.min(
+      MAX_LIMIT,
+      Math.max(1, Math.floor(options.limit ?? DEFAULT_LIMIT)),
+    );
+    const sort: SearchSort = SORT_VALUES.includes(options.sort as SearchSort)
+      ? (options.sort as SearchSort)
+      : 'relevance';
+
+    if (!query) {
+      return {
+        boutiques: [],
+        produits: [],
+        categories: [],
+        pagination: { page: 1, limit, total: 0, totalPages: 0 } satisfies SearchPagination,
+      };
+    }
 
     const [boutiques, produits, categories] = await Promise.all([
       this.searchBoutiques(query),
-      this.searchProduits(query),
+      this.searchProduits(query, page, limit, sort),
       this.searchCategories(query),
     ]);
 
-    return { boutiques, produits, categories };
+    const totalPages = Math.ceil(produits.total / limit);
+
+    return {
+      boutiques,
+      produits: produits.items,
+      categories,
+      pagination: {
+        page,
+        limit,
+        total: produits.total,
+        totalPages,
+      } satisfies SearchPagination,
+    };
   }
 
   /** Boutiques ACTIVE dont nom / description / ville / pays / tagline matchent */
@@ -167,8 +240,18 @@ export class SearchService {
     }));
   }
 
-  /** Produits actifs (boutique ACTIVE) dont nom / description matchent */
-  private async searchProduits(query: string): Promise<SearchProductHit[]> {
+  /**
+   * Produits actifs (boutique ACTIVE) dont nom / description matchent.
+   *
+   * Renvoie la page demandée **et** le nombre total de correspondances : sans
+   * ce total, l'interface ne peut pas afficher « page 2 sur 5 ».
+   */
+  private async searchProduits(
+    query: string,
+    page: number,
+    limit: number,
+    sort: SearchSort,
+  ): Promise<{ items: SearchProductHit[]; total: number }> {
     const tokens = query.split(/\s+/).filter((t) => t.length >= 3).slice(0, 5);
     const orConditions: any[] = [
       { name: { contains: query, mode: 'insensitive' } },
@@ -189,19 +272,25 @@ export class SearchService {
       }
     }
 
-    const produits = await this.prisma.product.findMany({
-      where: {
-        isActive: true,
-        boutique: this.eligibility ? this.eligibility.sellableBoutiqueWhere() : { status: BoutiqueStatus.ACTIVE },
-        OR: orConditions,
-      },
-      // Projection partagée avec le catalogue public : zéro dérive possible
-      select: ProductsService.publicProductSelect,
-      orderBy: { createdAt: 'desc' },
-      take: 12,
-    });
+    const where: Prisma.ProductWhereInput = {
+      isActive: true,
+      boutique: this.eligibility ? this.eligibility.sellableBoutiqueWhere() : { status: BoutiqueStatus.ACTIVE },
+      OR: orConditions,
+    };
 
-    return produits.map(ProductsService.mapPublicProduct);
+    const [produits, total] = await Promise.all([
+      this.prisma.product.findMany({
+        where,
+        // Projection partagée avec le catalogue public : zéro dérive possible
+        select: ProductsService.publicProductSelect,
+        orderBy: PRODUCT_ORDER[sort],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.product.count({ where }),
+    ]);
+
+    return { items: produits.map(ProductsService.mapPublicProduct), total };
   }
 
   /** Catégories dont le nom matche */

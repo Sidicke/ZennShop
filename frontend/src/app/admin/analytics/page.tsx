@@ -1,6 +1,7 @@
 "use client";
 
 import { useAdminAnalytics } from "@/hooks/useAdminAnalytics";
+import { useAdminTraffic } from "@/hooks/useAdminTraffic";
 import { useAdminPeriod } from "@/lib/useAdminPeriod";
 import { PageHeader } from "@/components/dashboard/ui/PageHeader";
 import { DashboardCard } from "@/components/dashboard/ui/DashboardCard";
@@ -12,6 +13,7 @@ import { FunnelChart } from "@/components/admin/analytics/FunnelChart";
 import { CategoryBars } from "@/components/admin/analytics/CategoryBars";
 import { TopTables } from "@/components/admin/analytics/TopTables";
 import { TrendsList } from "@/components/admin/analytics/TrendsList";
+import { TrafficSection } from "@/components/admin/analytics/TrafficSection";
 import type { AdminCategoryPerformance } from "@/types/admin";
 
 /**
@@ -19,10 +21,15 @@ import type { AdminCategoryPerformance } from "@/types/admin";
  * funnel vendeur, catégories, classements et tendances. La période globale du
  * topbar pilote la granularité des séries. Un seul graphique principal par
  * zone — jamais de mur de graphiques.
+ *
+ * Le trafic mesuré ouvre la page : visiteurs, sessions et conversion sont
+ * distincts des acheteurs, et c'est là que se trouve l'information que les
+ * chiffres de vente ne donnaient pas.
  */
 export default function AnalyticsPage() {
   const period = useAdminPeriod();
-  const { data, loading, error, refresh } = useAdminAnalytics(period);
+  const { data, loading, error, refresh, down, retryIn } = useAdminAnalytics(period);
+  const traffic = useAdminTraffic(period);
 
   /** Export CSV des catégories analysées (doc 09 §26 — architecture d'export) */
   const exportCsv = () => {
@@ -74,6 +81,11 @@ export default function AnalyticsPage() {
         <DashboardCard className="flex flex-col items-center gap-3 p-10 text-center">
           <Icon name="alert" size={28} className="text-red-600" />
           <p className="text-sm text-ink-700">{error}</p>
+          {down && retryIn !== null && (
+            <p className="font-mono text-[11px] text-ink-400">
+              Nouvelle tentative automatique dans {retryIn} s
+            </p>
+          )}
           <button
             onClick={refresh}
             className="rounded-xl border border-gold-soft px-4 py-2 font-mono text-xs text-gold-strong hover:bg-gold-wash"
@@ -89,6 +101,14 @@ export default function AnalyticsPage() {
               <AdminKpiCard key={kpi.id} kpi={kpi} />
             ))}
           </div>
+
+          {/* Trafic mesuré — visiteurs, sessions, conversion (distincts des acheteurs) */}
+          <TrafficSection
+            traffic={traffic.data}
+            loading={traffic.loading}
+            error={traffic.error}
+            retryIn={traffic.retryIn}
+          />
 
           {/* Croissance (doc 09 §7) + Funnel vendeur (doc 09 §10) */}
           <div className="grid gap-6 xl:grid-cols-3">

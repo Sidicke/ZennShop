@@ -9,7 +9,7 @@ import { MiniStat } from "@/components/dashboard/ui/MiniStat";
 import { EmptyState } from "@/components/dashboard/ui/EmptyState";
 import { TableSkeleton } from "@/components/dashboard/ui/Skeleton";
 import { Icon } from "@/components/dashboard/icons";
-import { cn, timeAgo, formatCurrency } from "@/lib/utils";
+import { cn, timeAgo, formatCurrency, cappedListLabel, formatVariationPercent } from "@/lib/utils";
 import { OrderStatusBadge, AnomalyLevelBadge } from "@/components/admin/orders/OrderBadges";
 import { OrdersVolumeChart } from "@/components/admin/orders/OrdersVolumeChart";
 import { AdminKpiButton } from "@/components/admin/ui/AdminBits";
@@ -83,6 +83,18 @@ export default function OrdersPage() {
 
   const kpis = data?.kpis;
 
+  /**
+   * Libellé honnête : l'API admin plafonne les lignes renvoyées à 300.
+   */
+  const listLabel = cappedListLabel({
+    shown: filtered.length,
+    loaded: data?.rows.length ?? 0,
+    total: kpis?.total ?? 0,
+    noun: "commande",
+    filtered: Boolean(query.trim()) || status !== "all" || Boolean(storeQuery.trim()),
+    defaultSubtitle: "Commandes de toute la plateforme",
+  });
+
   /** Export CSV réel des lignes filtrées (doc 07 §32) */
   const exportCsv = () => {
     const rows: AdminOrderRow[] = filtered;
@@ -147,7 +159,7 @@ export default function OrdersPage() {
           label="Aujourd'hui"
           value={String(kpis?.today ?? "-")}
           tone="blue"
-          hint={kpis ? `+${kpis.todayChangePercent}% vs hier` : undefined}
+          hint={kpis ? `${formatVariationPercent(kpis.todayChangePercent) ?? "—"} vs hier` : undefined}
         />
         <MiniStat
           icon="wallet"
@@ -178,7 +190,7 @@ export default function OrdersPage() {
                 >
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-ink-950">
-                      {order?.reference ?? a.orderId} · {order?.store.name}
+                      {a.reference ?? order?.reference ?? a.orderId} · {a.storeName ?? order?.store.name}
                     </p>
                     <p className="mt-0.5 text-[11px] leading-snug text-amber-700">{a.message}</p>
                   </div>
@@ -240,8 +252,8 @@ export default function OrdersPage() {
 
       <DashboardCard className="p-6">
         <CardHeader
-          title={`${filtered.length} commande${filtered.length > 1 ? "s" : ""}`}
-          subtitle={query || status !== "all" || storeQuery ? "Résultat du filtre actif" : "Commandes de toute la plateforme"}
+          title={listLabel.title}
+          subtitle={listLabel.subtitle}
           action={
             <select
               value={sort}

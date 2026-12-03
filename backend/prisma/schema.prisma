@@ -36,6 +36,7 @@ model User {
   reportsSubmitted     ModerationReport[] @relation("ReportReporter")
   reportsResolved      ModerationReport[] @relation("ReportResolver")
   orders               Order[]
+  reviews              Review[]
   settingsUpdates      PlatformSettings[] @relation("SettingsUpdater")
   pointTransactions    PointTransaction[]
   refundRequests       RefundRequest[]
@@ -53,6 +54,9 @@ model User {
   kycDossiers          KycDossier[]
   verificationDocuments VerificationDocument[]
   legalAcceptances     LegalAcceptance[]
+  productChangeLogs    ProductChangeLog[]
+  processEvents        ProcessEvent[]
+  trafficEvents        TrafficEvent[]
 
   @@index([role])
 }
@@ -93,6 +97,8 @@ model Boutique {
   sellerNotifications   Notification[]
   orders                Order[]
   products              Product[]
+  processEvents         ProcessEvent[]
+  trafficEvents         TrafficEvent[]
   refundRequests        RefundRequest[]
   subscribers           Subscriber[]
   subscription          Subscription?
@@ -144,6 +150,11 @@ model Category {
   parent     Category?  @relation("CategoryTree", fields: [parentId], references: [id])
   children   Category[] @relation("CategoryTree")
   products   Product[]
+  /// Schéma d'attributs attendu dans CETTE catégorie (déclaré par la
+  /// plateforme pour la catégorie de la boutique) : la taxonomie reste
+  /// propriété de la boutique, la plateforme ne fait qu'indiquer quelles
+  /// informations gouvernées elle attend sur les fiches de cette catégorie.
+  attributes CategoryAttribute[]
 
   @@unique([boutiqueId, slug])
   @@index([boutiqueId])
@@ -165,6 +176,8 @@ model Product {
   boutiqueId  String
   categoryId  String?
   brandId     String?
+  /// Métadonnées libres du vendeur (hors attributs typés) — sac JSON.
+  extraMetadata Json?
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
   orderItems  OrderItem[]
@@ -173,6 +186,9 @@ model Product {
   category    Category?   @relation(fields: [categoryId], references: [id])
   reviews     Review[]
   variants    Variant[]
+  attributes  ProductAttribute[]
+  changeLogs  ProductChangeLog[]
+  trafficEvents TrafficEvent[]
 
   @@unique([boutiqueId, slug])
   @@index([boutiqueId, isActive])
@@ -200,10 +216,20 @@ model Review {
   author    String
   rating    Int
   comment   String?
+  /// Client authentifié à l'origine de l'avis (null pour un avis historique).
+  userId    String?
+  /// L'avis porte-t-il sur un achat vérifié ? Un avis sans achat n'est pas
+  /// publié comme avis d'acheteur : il n'apparaît pas dans le décompte des
+  /// « clients ».
+  verifiedPurchase Boolean @default(false)
   createdAt DateTime @default(now())
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([productId])
+  @@index([userId])
+  /// Un avis par client et par produit : on met à jour au lieu de dupliquer.
+  @@unique([productId, userId])
 }
 
 model Order {
@@ -234,6 +260,9 @@ model Order {
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
   deliveryContact    String?
+  /// Session de navigation qui a produit la commande : c'est le lien entre
+  /// le trafic mesuré et la vente (session → commande).
+  sessionId          String?
   boutique           Boutique       @relation(fields: [boutiqueId], references: [id])
   user               User?          @relation(fields: [userId], references: [id])
   items              OrderItem[]
@@ -246,6 +275,7 @@ model Order {
 
   @@index([boutiqueId, status])
   @@index([boutiqueId, createdAt])
+  @@index([sessionId])
 }
 
 model Receipt {
@@ -1650,5 +1680,318 @@ model ShopCertificationDocument {
   storedObject    StoredObject? @relation(fields: [storedObjectId], references: [id], onDelete: SetNull)
 
   @@index([boutiqueId])
+}
+
+// ===========================================================================
+// SYSTÈME DE MÉTADONNÉES
+// ---------------------------------------------------------------------------
+// Trois briques, volontairement séparées :
+//  1. PlatformCategory — taxonomie de la PLATEFORME (le marketplace agrège
+//     déjà les catégories par slug) : c'est l'ancre du schéma d'attributs.
+//  2. AttributeDefinition / AttributeOption — le RÉGISTRE des métadonnées
+//     décrites une fois par la plateforme (clé technique, type, contraintes).
+//  3. ProductAttribute — la VALEUR portée par un produit, validée contre le
+//     schéma de sa catégorie.
+// Le journal `ProductChangeLog` trace chaque modification (qui, quoi, quand,
+// ancienne valeur → nouvelle valeur) : la traçabilité est intrinsèque au
+// modèle, pas reconstruite après coup.
+// ===========================================================================
+
+/// Type de donnée d'un attribut — pilote le contrôle de saisie côté API et
+/// le rendu du formulaire côté vendeur.
+enum AttributeDataType {
+  TEXT
+  NUMBER
+  BOOLEAN
+  ENUM
+  DATE
+}
+
+/// Nature d'une modification produit tracée dans le journal.
+enum ProductChangeAction {
+  CREATE
+  UPDATE
+  DELETE
+}
+
+/// Définition d'un attribut métier (métadonnée décrite une seule fois par la
+/// plateforme). `key` est l'identifiant technique stable utilisé dans l'API
+/// et les URL de filtre ; `label` est le libellé affiché.
+model AttributeDefinition {
+  id            String           @id @default(cuid())
+  key           String           @unique
+  label         String
+  description   String?
+  dataType      AttributeDataType
+  unit          String?
+  /// Exigence par défaut (l'exigence réelle est celle de la catégorie).
+  isRequired    Boolean          @default(false)
+  /// Génère une facette de recherche (valeurs listées + compteurs).
+  isFilterable  Boolean          @default(false)
+  /// Indexé dans la recherche plein texte.
+  isSearchable  Boolean          @default(false)
+  /// Axe de variation (taille, couleur…) — alimente la construction des
+  /// variantes produit.
+  isVariantAxis Boolean          @default(false)
+  isActive      Boolean          @default(true)
+  displayOrder  Int              @default(0)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  options    AttributeOption[]
+  categories CategoryAttribute[]
+  values     ProductAttribute[]
+  changeLogs ProductChangeLog[]
+
+  @@index([dataType])
+  @@index([isActive])
+  @@index([isFilterable])
+}
+
+/// Valeur possible d'un attribut de type ENUM.
+model AttributeOption {
+  id                   String   @id @default(cuid())
+  attributeDefinitionId String
+  value                String
+  label                String
+  displayOrder         Int      @default(0)
+
+  attributeDefinition AttributeDefinition @relation(fields: [attributeDefinitionId], references: [id], onDelete: Cascade)
+  productValues       ProductAttribute[]
+
+  @@unique([attributeDefinitionId, value])
+  @@index([attributeDefinitionId])
+}
+
+/// Rattachement d'un attribut au schéma d'une catégorie DE BOUTIQUE.
+/// La catégorie appartient à sa boutique ; la plateforme n'impose aucune
+/// taxonomie, elle décrit seulement les informations gouvernées qu'elle
+/// attend sur les fiches de cette catégorie. `isRequired` rend l'attribut
+/// obligatoire dans CETTE catégorie seulement.
+model CategoryAttribute {
+  id                   String  @id @default(cuid())
+  categoryId           String
+  attributeDefinitionId String
+  isRequired           Boolean @default(false)
+  displayOrder         Int     @default(0)
+
+  category           Category           @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  attributeDefinition AttributeDefinition @relation(fields: [attributeDefinitionId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId, attributeDefinitionId])
+  @@index([attributeDefinitionId])
+}
+
+/// Valeur d'attribut portée par un produit. Le type de la valeur est dictated
+/// par l'attribut : ENUM → optionId, NUMBER → numberValue, BOOLEAN →
+/// booleanValue, TEXT/DATE → textValue.
+model ProductAttribute {
+  id                    String   @id @default(cuid())
+  productId             String
+  attributeDefinitionId String
+  optionId              String?
+  textValue             String?
+  numberValue           Decimal? @db.Decimal(14, 4)
+  booleanValue          Boolean?
+
+  product             Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  attributeDefinition AttributeDefinition @relation(fields: [attributeDefinitionId], references: [id], onDelete: Cascade)
+  option              AttributeOption?    @relation(fields: [optionId], references: [id], onDelete: SetNull)
+
+  @@unique([productId, attributeDefinitionId])
+  @@index([attributeDefinitionId])
+  @@index([optionId])
+  @@index([textValue])
+  @@index([numberValue])
+}
+
+/// Journal des modifications produit — qui → quoi → quand → sur quoi →
+/// ancienne valeur → nouvelle valeur. Sert l'historique visible par le
+/// vendeur et l'administrateur, et l'audit de conformité.
+model ProductChangeLog {
+  id                   String             @id @default(cuid())
+  productId            String
+  actorId              String?
+  actorRole            String
+  action               ProductChangeAction
+  /// Champ métier modifié : "price", "stock", "attr:couleur"…
+  field                String
+  oldValue             String?
+  newValue             String?
+  attributeDefinitionId String?
+  /// Origine de l'écriture : "seller", "admin", "system".
+  source               String             @default("seller")
+  createdAt            DateTime           @default(now())
+
+  product             Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
+  actor               User?                @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  attributeDefinition AttributeDefinition? @relation(fields: [attributeDefinitionId], references: [id], onDelete: SetNull)
+
+  @@index([productId, createdAt])
+  @@index([actorId])
+  @@index([createdAt])
+  @@index([field])
+}
+
+/// Résultat d'un traitement suivi.
+enum ProcessStatus {
+  SUCCESS
+  FAILURE
+  PENDING
+  RUNNING
+}
+
+/// Trace d'un traitement de la plateforme — les métadonnées de processus.
+/// Pour chaque flux asynchrone ou sensible : quel flux, par qui, sur quoi,
+/// avec quel résultat, en combien de temps, et l'erreur sinon.
+///
+/// C'est ce qui permet de répondre en quelques minutes à « mon import n'a
+/// pas marché » ou « mon paiement n'est pas passé », sans deviner.
+model ProcessEvent {
+  id           String        @id @default(cuid())
+  /// Flux suivi : "order.created", "payment.attempt", "email.sent",
+  /// "message.sent", "product.published"…
+  kind         String
+  status       ProcessStatus @default(SUCCESS)
+  /// Phrase lisible affichée dans le suivi (ex. "Commande CMD-123 payée").
+  label        String?
+  /// Durée du traitement en millisecondes (quand elle est mesurable).
+  durationMs   Int?
+  /// Acteur à l'origine : vendeur, client, admin ou système.
+  actorId      String?
+  actorRole    String?
+  /// Boutique concernée : le suivi reste scopé au vendeur.
+  boutiqueId   String?
+  /// Entité visée : "order", "product", "message", "boutique"…
+  targetType   String?
+  targetId     String?
+  errorCode    String?
+  errorMessage String?
+  /// Détails libres (montant, lignes rejetées, motif…).
+  context      Json?
+  createdAt    DateTime      @default(now())
+
+  actor    User?     @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  boutique Boutique? @relation(fields: [boutiqueId], references: [id], onDelete: Cascade)
+
+  @@index([kind, createdAt])
+  @@index([status, createdAt])
+  @@index([boutiqueId, createdAt])
+  @@index([createdAt])
+}
+
+/// Une visite MESURÉE sur la vitrine — le trafic réel de la plateforme.
+///
+/// Les tableaux de bord déduisaient jusqu'ici les « visiteurs » des
+/// commandes : impossible de distinguer une personne qui regarde et une
+/// personne qui achète. Ici chaque affichage de page est compté, avec le
+/// contexte qui l'a produit (boutique, produit, univers), le visiteur
+/// anonyme, la session, l'appareil et le référent.
+///
+/// Aucune donnée personnelle n'est conservée : ni IP, ni identifiant de
+/// navigateur — seulement un identifiant local anonyme.
+model TrafficEvent {
+  id String @id @default(cuid())
+  /// Type de visite : "page_view", "product_view", "boutique_view",
+  /// "category_view", "search".
+  kind         String @default("page_view")
+  /// Chemin public demandé (ex. "/produit/tunique-lin").
+  path         String
+  /// Visiteur anonyme (identifiant local conservé par le navigateur).
+  visitorId    String
+  /// Session de navigation : 30 minutes d'inactivité ouvrent une nouvelle
+  /// session. C'est l'unité de conversion (session → commande).
+  sessionId    String
+  /// Visiteur connecté, si la session est connue.
+  userId       String?
+  /// Boutique consultée (page boutique, fiche produit, commande).
+  boutiqueId   String?
+  /// Produit consulté (fiche produit).
+  productId    String?
+  /// Univers de catalogue consulté (page catégorie).
+  categorySlug String?
+  /// Référent (hôte seul) : "direct" pour une visite directe.
+  referrer     String?
+  /// Campagne : d'où vient la visite (utm_source / utm_medium / utm_campaign).
+  /// Trois valeurs, jamais une URL complète : le même soin que le référent.
+  utmSource   String?
+  utmMedium   String?
+  utmCampaign String?
+  /// Appareil : "mobile", "tablet", "desktop".
+  device       String?
+  /// Temps passé sur la page précédente (mesuré par le navigateur).
+  durationMs   Int?
+  createdAt    DateTime @default(now())
+
+  user     User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  boutique Boutique? @relation(fields: [boutiqueId], references: [id], onDelete: Cascade)
+  product  Product?  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([visitorId, createdAt])
+  @@index([sessionId, createdAt])
+  @@index([kind, createdAt])
+  @@index([boutiqueId, createdAt])
+  @@index([productId, createdAt])
+}
+
+/// Signalement d'erreur — ce que la plateforme a vu qui ne va pas.
+///
+/// Deux origines : les erreurs serveur non gérées (filtrées par le filtre
+/// global d'exceptions) et les erreurs remontées par le navigateur
+/// (`window.onerror`, promesses rejetées). Les deux sont regroupées par
+/// **signature** : les occurrences d'une même erreur ne créent qu'une ligne,
+/// qui porte un compteur. Sans cela, une boucle de rendu produirait des
+/// milliers de lignes identiques.
+///
+/// Une erreur signalée n'est pas résolue tant que personne ne l'a marquée
+/// comme traitée : c'est la liste de travail de l'équipe technique.
+model ErrorReport {
+  id     String @id @default(cuid())
+  /// "server" (API) ou "client" (navigateur).
+  kind   String
+  /// Emplacement : route API ("GET /admin/tracking/summary") ou page/composant.
+  source String
+  /// Message d'erreur, nettoyé de toute donnée personnelle.
+  message String
+  /// Signature stable : route + type d'erreur (+ code). Sert de clé de regroupement.
+  fingerprint String @unique
+  /// Nombre d'occurrences depuis la première apparition.
+  occurrences Int @default(1)
+  /// Extrait de pile (serveur) ou message technique (client).
+  stack String?
+  /// Contexte libre : user agent, referrer, identifiant utilisateur, route…
+  context Json?
+  firstSeenAt DateTime @default(now())
+  lastSeenAt  DateTime @default(now())
+  /// Date de traitement par l'équipe (null = à traiter).
+  resolvedAt DateTime?
+  /// Qui a traité l'erreur.
+  resolvedBy String?
+
+  @@index([kind, lastSeenAt])
+  @@index([resolvedAt, lastSeenAt])
+  @@index([lastSeenAt])
+}
+
+/// Battement de cœur d'un worker — preuve de vie.
+///
+/// Les workers tournent dans le processus de l'API. Sans témoin, un worker
+/// bloqué est invisible : l'API répond 200 et rien ne part. Chaque worker
+/// écrit son battement à chaque cycle ; l'écart entre `lastBeatAt` et
+/// l'heure courante dit immédiatement si un traitement ne tourne plus.
+model WorkerHeartbeat {
+  /// Nom stable du worker : "email-outbox", "settlement", "kyc-retention".
+  worker String @id
+  /// Dernier cycle terminé.
+  lastBeatAt DateTime @default(now())
+  /// Instance qui tient le worker (PID + suffixe) : permet de savoir
+  /// laquelle tourne, et de tenir le bail en multi-instance.
+  instance String?
+  /// Fin du bail : tant qu'il n'est pas expiré, une autre instance ne prend
+  /// pas le relais (et une instance morte ne bloque pas le worker).
+  lockedUntil DateTime?
+  /// Résultat du dernier cycle (JSON libre : compteurs, message d'erreur).
+  detail Json?
 }
 

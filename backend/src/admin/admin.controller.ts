@@ -82,6 +82,15 @@ export class AdminController {
     return this.adminService.getStoreDetail(id);
   }
 
+  @Get('stores/:id/categories')
+  @ApiOperation({
+    summary:
+      'Catégories d’une boutique et qualité de leurs fiches (schéma attendu, produits conformes)',
+  })
+  getStoreCategories(@Param('id') id: string) {
+    return this.adminService.getStoreCategories(id);
+  }
+
   @Patch('stores/:id/status')
   @ApiOperation({ summary: 'Suspendre / réactiver / bloquer une boutique (admin)' })
   setStoreStatus(
@@ -292,6 +301,25 @@ export class AdminController {
       action,
       page ? Number(page) : 1,
       limit ? Number(limit) : 25,
+    );
+  }
+
+  @Get('activity-feed')
+  @ApiOperation({
+    summary:
+      'Flux d’activité unifié : décisions admin + modifications vendeurs + traitements en échec',
+  })
+  getActivityFeed(
+    @Query('q') q?: string,
+    @Query('source') source?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.adminService.getActivityFeed(
+      q,
+      source,
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 50,
     );
   }
 }

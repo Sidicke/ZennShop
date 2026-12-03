@@ -19,10 +19,29 @@ export interface ApiSearchCategory {
   productsCount: number;
 }
 
+/** Pagination des résultats produits — calculée par la base. */
+export interface ApiSearchPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
 export interface ApiSearchResults {
   boutiques: ApiBoutiqueCard[];
   produits: ApiPublicProduct[];
   categories?: ApiSearchCategory[];
+  pagination?: ApiSearchPagination;
+}
+
+/** Critères de tri des produits — appliqués côté serveur. */
+export type ApiSearchSort = "relevance" | "price_asc" | "price_desc" | "name_asc";
+
+/** Options de recherche envoyées à l'API. */
+export interface ApiSearchOptions {
+  page?: number;
+  limit?: number;
+  sort?: ApiSearchSort;
 }
 
 /** Boutiques de démonstration / repli hors-ligne */
@@ -208,10 +227,18 @@ function matchesTokens(text: string | null | undefined, fullQueryNorm: string, t
 }
 
 /** Moteur de recherche local avec tolérance aux fautes et recherche partielle */
-function searchLocalFallback(q: string): ApiSearchResults {
+function searchLocalFallback(q: string, options: ApiSearchOptions = {}): ApiSearchResults {
   const fullQueryNorm = normalize(q);
+  const page = Math.max(1, Math.floor(options.page ?? 1));
+  const limit = Math.min(48, Math.max(1, Math.floor(options.limit ?? 12)));
+
   if (!fullQueryNorm) {
-    return { boutiques: [], produits: [], categories: [] };
+    return {
+      boutiques: [],
+      produits: [],
+      categories: [],
+      pagination: { page: 1, limit, total: 0, totalPages: 0 },
+    };
   }
 
   const tokens = fullQueryNorm.split(/\s+/).filter((t) => t.length > 0);
@@ -247,11 +274,40 @@ function searchLocalFallback(q: string): ApiSearchResults {
     );
   });
 
+  // Même tri et même pagination que le serveur, pour que le repli hors-ligne
+  // ne change pas le comportement de l'interface.
+  const sorted = sortFallbackProducts(matchingProduits, options.sort ?? "relevance");
+
   return {
     boutiques: matchingBoutiques,
-    produits: matchingProduits,
+    produits: sorted.slice((page - 1) * limit, page * limit),
     categories: matchingCategories,
+    pagination: {
+      page,
+      limit,
+      total: sorted.length,
+      totalPages: Math.ceil(sorted.length / limit),
+    },
   };
+}
+
+/** Tri local — le même ordre que côté serveur. */
+function sortFallbackProducts(
+  produits: ApiPublicProduct[],
+  sort: ApiSearchSort,
+): ApiPublicProduct[] {
+  const list = [...produits];
+  switch (sort) {
+    case "price_asc":
+      return list.sort((a, b) => Number(a.price) - Number(b.price));
+    case "price_desc":
+      return list.sort((a, b) => Number(b.price) - Number(a.price));
+    case "name_asc":
+      return list.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    case "relevance":
+    default:
+      return list;
+  }
 }
 
 export const searchApi = {
@@ -259,13 +315,28 @@ export const searchApi = {
    * Recherche globale tolérante :
    * Appelle le backend en premier ; en cas d'échec réseau ou de résultat vide
    * lors des tests sans base de données, utilise le moteur de recherche local.
+   *
+   * `page`, `limit` et `sort` pilotent la pagination et le tri des produits,
+   * **calculés par la base** : le navigateur ne reçoit qu'une page à la fois.
    */
-  async global(q: string): Promise<ApiSearchResults> {
+  async global(q: string, options: ApiSearchOptions = {}): Promise<ApiSearchResults> {
     const query = q.trim();
-    if (!query) return { boutiques: [], produits: [], categories: [] };
+    if (!query) {
+      return {
+        boutiques: [],
+        produits: [],
+        categories: [],
+        pagination: { page: 1, limit: options.limit ?? 12, total: 0, totalPages: 0 },
+      };
+    }
+
+    const params = new URLSearchParams({ q: query });
+    if (options.page) params.set("page", String(options.page));
+    if (options.limit) params.set("limit", String(options.limit));
+    if (options.sort) params.set("sort", options.sort);
 
     try {
-      const res = await apiFetch<ApiSearchResults>(`/search?q=${encodeURIComponent(query)}`);
+      const res = await apiFetch<ApiSearchResults>(`/search?${params.toString()}`);
       const hasHits =
         (res.boutiques?.length ?? 0) > 0 ||
         (res.produits?.length ?? 0) > 0 ||
@@ -278,6 +349,6 @@ export const searchApi = {
       // Ignorer l'erreur réseau / serveur non démarré et utiliser le moteur de secours
     }
 
-    return searchLocalFallback(query);
+    return searchLocalFallback(query, options);
   },
 };

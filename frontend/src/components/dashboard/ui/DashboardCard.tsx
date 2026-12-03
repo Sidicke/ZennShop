@@ -7,12 +7,20 @@ interface CardProps {
   className?: string;
   /** Interactivité discrète au survol (liseré doré + élévation douce) */
   interactive?: boolean;
+  /** Ancre optionnelle (défilement vers un bloc) */
+  id?: string;
 }
 
 /** Carte de base du dashboard — blanc, ombre douce, liseré doré au survol */
-export function DashboardCard({ children, className, interactive = false }: CardProps) {
+export function DashboardCard({
+  children,
+  className,
+  interactive = false,
+  id,
+}: CardProps) {
   return (
     <div
+      id={id}
       className={cn(
         "card-lux rounded-2xl border border-line bg-surface shadow-sm shadow-ink-950/[0.03]",
         interactive &&
@@ -44,7 +52,7 @@ export function CardHeader({ title, subtitle, action, className }: CardHeaderPro
         <h3 className="font-display text-base font-semibold text-ink-950">{title}</h3>
         {subtitle && <p className="mt-0.5 text-xs text-ink-500">{subtitle}</p>}
       </div>
-      {action && <div className="flex items-center gap-2">{action}</div>}
+      {action && <div className="ml-auto flex items-center gap-2">{action}</div>}
     </div>
   );
 }

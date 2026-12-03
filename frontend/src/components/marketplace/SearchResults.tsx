@@ -7,7 +7,7 @@ import { routes } from "@/lib/urls/routes";
 import { catalogueApi, searchApi, shopsApi } from "@/lib/api";
 import { publicProductImage } from "@/lib/api/mappers";
 import type { ApiBoutiqueCard, ApiPublicProduct } from "@/lib/api/types";
-import type { ApiSearchCategory, ApiSearchResults } from "@/lib/api/search";
+import type { ApiSearchCategory, ApiSearchPagination, ApiSearchResults, ApiSearchSort } from "@/lib/api/search";
 import ProductCard from "@/components/client/ProductCard";
 import ShopCard from "@/components/client/ShopCard";
 import { ShopCertificationBadge } from "@/components/shared/ShopCertificationBadge";
@@ -23,6 +23,8 @@ import {
   IconArmchair,
   IconTag,
   IconX,
+  IconChevronLeft,
+  IconChevronRight,
 } from "@/components/client/icons";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/lib/i18n";
@@ -48,7 +50,10 @@ const POPULAR_SUGGESTIONS = [
 ];
 
 type ActiveTab = "all" | "products" | "shops";
-type SortOption = "relevance" | "price_asc" | "price_desc" | "name_asc";
+type SortOption = ApiSearchSort;
+
+/** Nombre de produits par page — aligné sur la borne du serveur. */
+const PAGE_SIZE = 12;
 
 export default function SearchResults() {
   const { formatPrice, t } = useTranslation();
@@ -64,12 +69,25 @@ export default function SearchResults() {
 
   const [inputValue, setInputValue] = useState(qParam);
   const [activeTab, setActiveTab] = useState<ActiveTab>("all");
-  const [sortBy, setSortBy] = useState<SortOption>("relevance");
+
+  // Tri et page vivent dans l'URL : un résultat de recherche se partage, et le
+  // bouton « précédent » du navigateur fonctionne.
+  const sortBy = ((): SortOption => {
+    const raw = params.get("sort");
+    return raw === "price_asc" || raw === "price_desc" || raw === "name_asc" || raw === "relevance"
+      ? raw
+      : "relevance";
+  })();
+  const page = (() => {
+    const parsed = Number.parseInt(params.get("page") ?? "1", 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  })();
 
   // Résultats de la recherche soumise
   const [boutiques, setBoutiques] = useState<ApiBoutiqueCard[] | null>(null);
   const [produits, setProduits] = useState<ApiPublicProduct[] | null>(null);
   const [categories, setCategories] = useState<ApiSearchCategory[]>([]);
+  const [pagination, setPagination] = useState<ApiSearchPagination | null>(null);
   const [loading, setLoading] = useState(false);
 
   // Suggestions en direct lors de la frappe
@@ -200,6 +218,7 @@ export default function SearchResults() {
       setBoutiques(null);
       setProduits(null);
       setCategories([]);
+      setPagination(null);
       return;
     }
 
@@ -207,21 +226,24 @@ export default function SearchResults() {
     setBoutiques(null);
     setProduits(null);
     setCategories([]);
+    setPagination(null);
 
     searchApi
-      .global(activeQuery)
+      .global(activeQuery, { page, limit: PAGE_SIZE, sort: sortBy })
       .then((res) => {
         setBoutiques(res.boutiques ?? []);
         setProduits(res.produits ?? []);
         setCategories(res.categories ?? []);
+        setPagination(res.pagination ?? null);
       })
       .catch(() => {
         setBoutiques([]);
         setProduits([]);
         setCategories([]);
+        setPagination(null);
       })
       .finally(() => setLoading(false));
-  }, [activeQuery]);
+  }, [activeQuery, page, sortBy]);
 
   useEffect(() => {
     const t = window.setTimeout(() => load(), 0);
@@ -229,10 +251,28 @@ export default function SearchResults() {
   }, [load]);
 
   const totalBoutiques = boutiques?.length ?? 0;
-  const totalProduits = produits?.length ?? 0;
+  /** Nombre total de produits trouvés (toutes pages), pas la page courante. */
+  const totalProduits = pagination?.total ?? produits?.length ?? 0;
   const totalResults = totalBoutiques + totalProduits;
+  const totalPages = pagination?.totalPages ?? 1;
+  /** Combien de produits sont affichés sur la page courante. */
+  const produitsAffiches = produits?.length ?? 0;
+  const premiere = totalProduits === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const derniere = Math.min(page * PAGE_SIZE, totalProduits);
 
-  // Tri dynamique des produits
+  /** Navigation dans les pages de résultats (tri et page dans l'URL). */
+  const navigateTo = (next: { page?: number; sort?: SortOption }) => {
+    const sp = new URLSearchParams(params.toString());
+    // Le tri n'est touché que si on le demande : changer de page doit
+    // conserver le tri courant.
+    if (next.sort) sp.set("sort", next.sort);
+    if (next.page && next.page > 1) sp.set("page", String(next.page));
+    else sp.delete("page");
+    router.replace(`/recherche?${sp.toString()}`, { scroll: false });
+  };
+
+  // Tri des produits — appliqué par la base ; ce tri local n'est qu'un filet
+  // de sécurité (ordre identique à celui du serveur).
   const sortedProduits = useMemo(() => {
     if (!produits) return [];
     const list = [...produits];
@@ -715,6 +755,15 @@ export default function SearchResults() {
                 <span className="font-medium text-midnight-950">{totalBoutiques}</span> boutique{totalBoutiques > 1 ? "s" : ""}, {" "}
                 <span className="font-medium text-midnight-950">{totalProduits}</span> produit{totalProduits > 1 ? "s" : ""}
                 {")"}
+                {totalPages > 1 && (
+                  <>
+                    {" — "}
+                    <span className="font-medium text-midnight-950">
+                      {premiere}–{derniere}
+                    </span>{" "}
+                    sur {totalProduits}
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -728,7 +777,7 @@ export default function SearchResults() {
               <select
                 id="sort-by"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                onChange={(e) => navigateTo({ sort: e.target.value as SortOption, page: 1 })}
                 className="rounded-xl border border-midnight-950/15 bg-white px-3 py-1.5 text-xs font-semibold text-midnight-950 shadow-sm focus:border-gold-500 focus:outline-none focus:ring-1 focus:ring-gold-500"
               >
                 <option value="relevance">Pertinence</option>
@@ -955,6 +1004,67 @@ export default function SearchResults() {
                   <ProductCard key={product.id} product={product} />
                 ))}
               </div>
+
+              {/* ── Pagination des produits ────────────────────────── */}
+              {totalPages > 1 && (
+                <nav
+                  aria-label="Pagination des résultats"
+                  className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-midnight-950/8 pt-6 sm:flex-row"
+                >
+                  <p className="font-mono text-[11px] uppercase tracking-wider text-ink-400">
+                    Page {page} / {totalPages}
+                  </p>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo({ page: page - 1 })}
+                      disabled={page <= 1}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition-colors",
+                        page <= 1
+                          ? "cursor-not-allowed border-midnight-950/10 bg-white/60 text-midnight-950/30"
+                          : "border-midnight-950/15 bg-white text-midnight-950 hover:border-gold-500",
+                      )}
+                    >
+                      <IconChevronLeft className="h-3.5 w-3.5" />
+                      Précédent
+                    </button>
+
+                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => navigateTo({ page: p })}
+                        aria-current={p === page ? "page" : undefined}
+                        className={cn(
+                          "inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl border text-xs font-bold transition-colors",
+                          p === page
+                            ? "border-midnight-950 bg-midnight-950 text-gold-300"
+                            : "border-midnight-950/15 bg-white text-midnight-950 hover:border-gold-500",
+                        )}
+                      >
+                        {p}
+                      </button>
+                    ))}
+
+                    <button
+                      type="button"
+                      onClick={() => navigateTo({ page: page + 1 })}
+                      disabled={page >= totalPages}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold transition-colors",
+                        page >= totalPages
+                          ? "cursor-not-allowed border-midnight-950/10 bg-white/60 text-midnight-950/30"
+                          : "border-midnight-950/15 bg-white text-midnight-950 hover:border-gold-500",
+                      )}
+                    >
+                      Suivant
+                      <IconChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </nav>
+              )}
             </section>
           )}
         </div>

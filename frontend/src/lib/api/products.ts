@@ -24,6 +24,13 @@ export interface CreateProductInput {
     priceDelta?: number;
     stock?: number;
   }>;
+  /**
+   * Valeurs d'attributs — validées côté serveur contre le schéma de la
+   * catégorie (cf. MetadataService.normalizeAttributeInputs).
+   */
+  attributes?: Array<{ key: string; value: string | number | boolean }>;
+  /** Métadonnées libres du vendeur (non gouvernées par le schéma) */
+  extraMetadata?: Record<string, string | number | boolean>;
 }
 
 export type UpdateProductInput = Partial<CreateProductInput>;

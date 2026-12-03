@@ -10,7 +10,7 @@ import { Avatar } from "@/components/dashboard/ui/Avatar";
 import { EmptyState } from "@/components/dashboard/ui/EmptyState";
 import { TableSkeleton } from "@/components/dashboard/ui/Skeleton";
 import { Icon } from "@/components/dashboard/icons";
-import { cn, timeAgo, formatCurrency } from "@/lib/utils";
+import { cn, timeAgo, formatCurrency, cappedListLabel } from "@/lib/utils";
 import {
   StoreStatusBadge,
   PlanBadge,
@@ -81,6 +81,18 @@ export default function StoresPage() {
   }, [data, tab, plan, query, sort]);
 
   const kpis = data?.kpis;
+
+  /**
+   * Libellé honnête : l'API admin plafonne les lignes renvoyées à 300.
+   */
+  const listLabel = cappedListLabel({
+    shown: filtered.length,
+    loaded: data?.rows.length ?? 0,
+    total: kpis?.total ?? 0,
+    noun: "boutique",
+    filtered: Boolean(query.trim()) || tab !== "all" || plan !== "all",
+    defaultSubtitle: "Toutes les boutiques de la plateforme",
+  });
 
   /** Export CSV réel des lignes filtrées (doc 05 — §41) */
   const exportCsv = () => {
@@ -196,8 +208,8 @@ export default function StoresPage() {
 
       <DashboardCard className="p-6">
         <CardHeader
-          title={`${filtered.length} boutique${filtered.length > 1 ? "s" : ""}`}
-          subtitle={query || tab !== "all" || plan !== "all" ? "Résultat du filtre actif" : "Toutes les boutiques de la plateforme"}
+          title={listLabel.title}
+          subtitle={listLabel.subtitle}
           action={
             <select
               value={sort}

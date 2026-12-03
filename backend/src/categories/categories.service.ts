@@ -22,7 +22,7 @@ export class CategoriesService {
       }
     }
 
-    const slug = this.slugify(dto.name);
+    const slug = await this.resolveSlug(dto.name);
     const existing = await this.prisma.category.findUnique({
       where: { boutiqueId_slug: { boutiqueId, slug } },
     });
@@ -32,6 +32,19 @@ export class CategoriesService {
     return this.prisma.category.create({
       data: { boutiqueId, name: dto.name, slug, parentId: dto.parentId },
     });
+  }
+
+  /**
+   * Slug de la catégorie.
+   *
+   * Chaque boutique organise ses catégories comme elle l'entend : le slug
+   * découle donc simplement du nom, sans référence à une taxonomie de
+   * plateforme. Le marketplace regroupe ensuite les boutiques par slug de
+   * catégorie (`ProductsService.findPublicCategories`), et c'est ce regroupement
+   * qui fait apparaître un univers dans le catalogue global.
+   */
+  private async resolveSlug(name: string): Promise<string> {
+    return this.slugify(name);
   }
 
   /** Liste pour l'admin (avec comptage de produits) */

@@ -29,7 +29,24 @@ export { dashboardApi, type ApiMultiStoreAnalytics } from "./dashboard";
 export { productsApi } from "./products";
 export { categoriesApi } from "./categories";
 export { brandsApi } from "./brands";
-export { searchApi } from "./search";
+export {
+  searchApi,
+  type ApiSearchPagination,
+  type ApiSearchSort,
+  type ApiSearchOptions,
+} from "./search";
+export { reviewsApi, type ApiCreatedReview } from "./reviews";
+export {
+  moderationApi,
+  REPORT_REASONS,
+  type ApiModerationReport,
+  type ApiModerationTargetType,
+} from "./moderation";
+export {
+  metadataApi,
+  type AttributeInput,
+  type AttributeOptionInput,
+} from "./metadata";
 export {
   messagingApi,
   createMessagingSocket,
@@ -55,3 +72,9 @@ export {
   paymentMethodLabel,
 } from "./mappers";
 export { refundsApi } from "./refunds";
+export {
+  trafficApi,
+  type ApiTrafficSummary,
+  type ApiBoutiqueTraffic,
+  type ApiTrafficTotals,
+} from "./traffic";

@@ -228,6 +228,8 @@ export const dashboardService = {
       brandId: draft.brandId || undefined,
       images: draft.images?.length ? draft.images : undefined,
       variants: draft.variants?.length ? draft.variants : undefined,
+      attributes: draft.attributes?.length ? draft.attributes : undefined,
+      extraMetadata: draft.extraMetadata,
     });
     return toDashboardProduct(created);
   },
@@ -255,31 +257,35 @@ export const dashboardService = {
   },
 
   /** Marques de la boutique (sélecteurs du formulaire produit) */
-  async getBrands(): Promise<BrandOption[]> {
-    const boutiqueId = requireBoutique();
-    return (await brandsApi.list(boutiqueId)).map((b) => ({
+  async getBrands(boutiqueId?: string): Promise<BrandOption[]> {
+    const id = boutiqueId || requireBoutique();
+    return (await brandsApi.list(id)).map((b) => ({
       id: b.id,
       name: b.name,
     }));
   },
 
   /** Crée une marque à la volée depuis le formulaire produit */
-  async createBrand(name: string): Promise<BrandOption> {
-    const boutiqueId = requireBoutique();
-    const brand = await brandsApi.create(boutiqueId, name);
+  async createBrand(name: string, boutiqueId?: string): Promise<BrandOption> {
+    const id = boutiqueId || requireBoutique();
+    const brand = await brandsApi.create(id, name);
     return { id: brand.id, name: brand.name };
   },
 
-  /** Catégories de la boutique (sélecteurs du formulaire produit) */
-  async getCategories(): Promise<CategoryOption[]> {
-    const boutiqueId = requireBoutique();
-    return (await categoriesApi.list(boutiqueId)).map(toCategory);
+  /**
+   * Catégories de la boutique (sélecteurs du formulaire produit).
+   * `boutiqueId` permet de charger les catégories de la boutique d'attribution
+   * choisie dans le formulaire, et non celles de la boutique active en session.
+   */
+  async getCategories(boutiqueId?: string): Promise<CategoryOption[]> {
+    const id = boutiqueId || requireBoutique();
+    return (await categoriesApi.list(id)).map(toCategory);
   },
 
   /** Crée une catégorie à la volée depuis le formulaire produit */
-  async createCategory(name: string): Promise<CategoryOption> {
-    const boutiqueId = requireBoutique();
-    return toCategory(await categoriesApi.create(boutiqueId, name));
+  async createCategory(name: string, boutiqueId?: string): Promise<CategoryOption> {
+    const id = boutiqueId || requireBoutique();
+    return toCategory(await categoriesApi.create(id, name));
   },
 
   /**

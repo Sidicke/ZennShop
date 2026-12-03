@@ -1004,7 +1004,7 @@ export class AdminService {
    * ================================================================ */
 
   async getSubscriptions() {
-    const [subscriptions, plans, mrr, activeCount, trialCount, cancelled30] =
+    const [subscriptions, plans, mrr, activeCount, trialCount, cancelled30, totalSubscriptions] =
       await this.prisma.$transaction([
         this.prisma.subscription.findMany({
           include: {
@@ -1021,6 +1021,8 @@ export class AdminService {
         this.prisma.subscription.count({
           where: { status: SubscriptionStatus.CANCELLED, cancelledAt: { gte: this.range('30_days').start } },
         }),
+        // Nombre réel d'abonnements : `subscriptions` est plafonné à 300 lignes.
+        this.prisma.subscription.count(),
       ]);
 
     const mrrValue = Number(mrr._sum.price ?? 0);
@@ -1128,7 +1130,7 @@ export class AdminService {
       trialsExpiring,
       alerts,
       events: await this.buildSubscriptionEvents(),
-      total: subscriptions.length,
+      total: totalSubscriptions,
       rows: subscriptions.map((s) => ({
         id: s.id,
         store: { id: s.boutique.id, name: s.boutique.name },
@@ -1340,7 +1342,13 @@ export class AdminService {
             product: { select: { category: { select: { id: true, name: true } }, boutique: { select: { name: true } } } },
           },
         }),
-        this.prisma.product.findMany({ select: { id: true, categoryId: true, boutiqueId: true } }),
+        this.prisma.product.findMany({
+          select: {
+            id: true,
+            boutiqueId: true,
+            category: { select: { name: true } },
+          },
+        }),
         this.prisma.subscription.findMany({ select: { status: true } }),
       ]);
 
@@ -1360,19 +1368,38 @@ export class AdminService {
     ];
 
     // Funnel vendeur : créées → vérifiées → publiées → produits → 1ère commande
-    const withProducts = new Set(products.map((p) => p.boutiqueId)).size;
-    const withOrders = new Set(orders.map((o) => o.boutiqueId)).size;
-    const verified = stores.filter((s) => s.verificationStatus === VerificationStatus.VERIFIED).length;
-    const published = stores.filter((s) => s.status === BoutiqueStatus.ACTIVE).length;
+    // Chaque étape est un SOUS-ENSEMBLE de la précédente : sans cela, le
+    // funnel n'est pas monotonique et les taux de conversion sont aberrants
+    // (ex. « avec produits » > « publiées »).
+    const verifiedIds = new Set(
+      stores.filter((s) => s.verificationStatus === VerificationStatus.VERIFIED).map((s) => s.id),
+    );
+    // « Publiées » = active ET vérifiée (cohérent avec la règle de visibilité
+    // publique de la plateforme : boutiques actives et vérifiées).
+    const publishedIds = new Set(
+      stores.filter((s) => s.status === BoutiqueStatus.ACTIVE && verifiedIds.has(s.id)).map((s) => s.id),
+    );
+    const storesWithProducts = new Set(products.map((p) => p.boutiqueId));
+    const storesWithOrders = new Set(orders.map((o) => o.boutiqueId));
+    const withProducts = [...publishedIds].filter((id) => storesWithProducts.has(id)).length;
+    const withOrders = [...publishedIds].filter((id) => storesWithOrders.has(id)).length;
+    const verified = verifiedIds.size;
+    const published = publishedIds.size;
     const funnel = this.buildFunnel(stores.length, verified, published, withProducts, withOrders);
 
     // Performance par catégorie
-    const catMap = new Map<string, { id: string; name: string; productsCount: number; storesCount: Set<string>; ordersCount: number; gmvFcfa: number }>();
+    // Les catégories appartiennent à chaque boutique (schéma) : la carte
+    // affiche une vue plateforme, on agrège donc par NOM de catégorie.
+    const catMap = new Map<
+      string,
+      { id: string; name: string; productsCount: number; storesCount: Set<string>; ordersCount: number; gmvFcfa: number }
+    >();
     for (const item of orderItems) {
       const cat = item.product?.category;
       if (!cat) continue;
-      const entry = catMap.get(cat.id) ?? {
-        id: cat.id,
+      const catKey = cat.name.trim().toLowerCase();
+      const entry = catMap.get(catKey) ?? {
+        id: cat.name,
         name: cat.name,
         productsCount: 0,
         storesCount: new Set<string>(),
@@ -1382,15 +1409,17 @@ export class AdminService {
       entry.ordersCount += 1;
       entry.storesCount.add(item.order.boutiqueId);
       entry.gmvFcfa += Number(item.unitPrice) * item.quantity;
-      catMap.set(cat.id, entry);
+      catMap.set(catKey, entry);
     }
     const catProducts = new Map<string, number>();
     for (const p of products) {
-      if (!p.categoryId) continue;
-      catProducts.set(p.categoryId, (catProducts.get(p.categoryId) ?? 0) + 1);
+      const catName = p.category?.name;
+      if (!catName) continue;
+      const catKey = catName.trim().toLowerCase();
+      catProducts.set(catKey, (catProducts.get(catKey) ?? 0) + 1);
     }
-    for (const [catId, count] of catProducts) {
-      const entry = catMap.get(catId);
+    for (const [catKey, count] of catProducts) {
+      const entry = catMap.get(catKey);
       if (entry) entry.productsCount = count;
     }
 
@@ -1414,10 +1443,15 @@ export class AdminService {
         growthPercent: 0,
       }));
 
-    const productStats = new Map<string, { name: string; storeName: string; ordersCount: number; gmvFcfa: number }>();
+    const productStats = new Map<
+      string,
+      { id: string; name: string; storeName: string; ordersCount: number; gmvFcfa: number }
+    >();
     for (const item of orderItems) {
       const key = item.productId ?? item.productName;
       const e = productStats.get(key) ?? {
+        // `id` est indispensable : le front l'utilise comme clé React.
+        id: key,
         name: item.productName,
         storeName: item.product?.boutique?.name ?? '—',
         ordersCount: 0,
@@ -1483,6 +1517,12 @@ export class AdminService {
     );
     const critical = open.filter((r) => r.severity === 'critical');
 
+    // Combien d'autres signalements portent sur la même cible : c'est ce qui
+    // distingue un cas isolé d'une cible qui dérive (avant : toujours 0).
+    const relatedCounts = await this.relatedReportCounts(
+      reports.map((r) => ({ targetType: r.targetType, targetId: r.targetId })),
+    );
+
     return {
       kpis: {
         openReports: open.length,
@@ -1492,7 +1532,15 @@ export class AdminService {
         suspendedAccounts: blockedUsers,
         recentActions: logs.length,
       },
-      reports: reports.map((r) => this.toReportRow(r)),
+      reports: reports.map((r) =>
+        this.toReportRow(
+          r,
+          Math.max(
+            0,
+            (relatedCounts.get(this.reportTargetKey(r.targetType, r.targetId)) ?? 1) - 1,
+          ),
+        ),
+      ),
       incidents: open
         .filter((r) => r.severity === 'critical' || r.severity === 'high')
         .map((r) => ({
@@ -1531,6 +1579,15 @@ export class AdminService {
       this.resolveReportTarget(report.targetType, report.targetId),
     ]);
 
+    // Dossiers liés : les autres signalements sur la même cible.
+    const relatedCounts = await this.relatedReportCounts([
+      { targetType: report.targetType, targetId: report.targetId },
+    ]);
+    const relatedCount = Math.max(
+      0,
+      (relatedCounts.get(this.reportTargetKey(report.targetType, report.targetId)) ?? 1) - 1,
+    );
+
     return {
       id: report.id,
       type: TARGET_TYPE_MAP[report.targetType],
@@ -1542,7 +1599,7 @@ export class AdminService {
       target,
       context: this.reportContext(report),
       description: report.details ?? report.reason,
-      relatedCount: 0,
+      relatedCount,
       assignedTo: null,
       notes,
       history,
@@ -1985,7 +2042,12 @@ export class AdminService {
     const threshold = new Date(Date.now() - 48 * 36e5);
     const pending = await this.prisma.order.findMany({
       where: { status: OrderStatus.PENDING, createdAt: { lt: threshold } },
-      select: { id: true, reference: true, createdAt: true },
+      select: {
+        id: true,
+        reference: true,
+        createdAt: true,
+        boutique: { select: { name: true } },
+      },
       orderBy: { createdAt: 'asc' },
       take: 5,
     });
@@ -1994,6 +2056,10 @@ export class AdminService {
       level: 'medium' as const,
       message: `Commande #${o.reference} : paiement en attente depuis plus de 48 h`,
       orderId: o.id,
+      // Référence et boutique emportées avec l'anomalie : la liste des
+      // commandes est plafonnée, la jointure côté front échouerait sinon.
+      reference: `#${o.reference}`,
+      storeName: o.boutique.name,
     }));
   }
 
@@ -2226,16 +2292,53 @@ export class AdminService {
     return ctx;
   }
 
-  private toReportRow(r: {
-    id: string;
-    targetType: ModerationTargetType;
-    severity: string;
-    status: ModerationStatus;
-    reason: string;
-    reporter: { name: string | null; email: string } | null;
-    createdAt: Date;
-    updatedAt: Date;
-  }) {
+  /** Clé d'identification d'une cible de signalement (type + identifiant). */
+  private reportTargetKey(targetType: ModerationTargetType, targetId: string): string {
+    return `${targetType}:${targetId}`;
+  }
+
+  /**
+   * Compte les signalements **par cible** (une requête, pas une par ligne).
+   *
+   * La valeur retournée est le nombre total de signalements sur la cible,
+   * cible elle-même comprise : l'appelant en retire 1 pour obtenir le nombre
+   * de dossiers *liés*.
+   */
+  private async relatedReportCounts(
+    targets: Array<{ targetType: ModerationTargetType; targetId: string }>,
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    const distinct = new Map<string, { targetType: ModerationTargetType; targetId: string }>();
+    for (const t of targets) {
+      distinct.set(this.reportTargetKey(t.targetType, t.targetId), t);
+    }
+    if (distinct.size === 0) return counts;
+
+    const grouped = await this.prisma.moderationReport.groupBy({
+      by: ['targetType', 'targetId'],
+      where: { OR: [...distinct.values()] },
+      _count: { _all: true },
+    });
+
+    for (const g of grouped) {
+      counts.set(this.reportTargetKey(g.targetType, g.targetId), g._count._all);
+    }
+    return counts;
+  }
+
+  private toReportRow(
+    r: {
+      id: string;
+      targetType: ModerationTargetType;
+      severity: string;
+      status: ModerationStatus;
+      reason: string;
+      reporter: { name: string | null; email: string } | null;
+      createdAt: Date;
+      updatedAt: Date;
+    },
+    relatedCount = 0,
+  ) {
     return {
       id: r.id,
       type: TARGET_TYPE_MAP[r.targetType],
@@ -2243,7 +2346,7 @@ export class AdminService {
       status: REPORT_STATUS_MAP[r.status],
       targetLabel: r.reason,
       reporterName: r.reporter?.name ?? 'Anonyme',
-      relatedCount: 0,
+      relatedCount,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
       assignedTo: null,
@@ -2798,6 +2901,262 @@ export class AdminService {
       page: safePage,
       limit: safeLimit,
       totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+    };
+  }
+
+  /**
+   * FLUX D'ACTIVITÉ UNIFIÉ — le « qui a fait quoi, quand » de la plateforme.
+   *
+   * Trois sources, un seul fil :
+   *   - les décisions de l'administration (`AdminLog`) ;
+   *   - les modifications faites par les vendeurs sur leurs fiches
+   *     (`ProductChangeLog` : prix, stock, attributs, métadonnées libres) ;
+   *   - les traitements qui ont échoué (`ProcessEvent` en FAILURE) — parce
+   *     qu'un échec sans trace est un panne sans diagnostic.
+   *
+   * C'est le « suivi rigoureux » : on ne demande plus au vendeur « tu as
+   * changé quoi ? », on le montre.
+   */
+  async getActivityFeed(
+    q?: string,
+    source?: string,
+    page = 1,
+    limit = 25,
+  ) {
+    const safePage = Math.max(1, Number.isFinite(page) ? Math.floor(page) : 1);
+    const safeLimit = Math.min(100, Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 25));
+    const search = q?.trim();
+    const wanted = source?.trim() || 'all';
+
+    const whereAdmin: Prisma.AdminLogWhereInput = {
+      ...(wanted === 'all' || wanted === 'admin'
+        ? {}
+        : { id: 'impossible' }),
+      ...(search
+        ? {
+            OR: [
+              { action: { contains: search, mode: 'insensitive' } },
+              { targetLabel: { contains: search, mode: 'insensitive' } },
+              { adminId: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const whereProduct: Prisma.ProductChangeLogWhereInput = {
+      ...(wanted === 'all' || wanted === 'seller' ? {} : { id: 'impossible' }),
+      ...(search
+        ? {
+            OR: [
+              { field: { contains: search, mode: 'insensitive' } },
+              { newValue: { contains: search, mode: 'insensitive' } },
+              { oldValue: { contains: search, mode: 'insensitive' } },
+              { product: { name: { contains: search, mode: 'insensitive' } } },
+            ],
+          }
+        : {}),
+    };
+
+    const whereProcess: Prisma.ProcessEventWhereInput = {
+      ...(wanted === 'all' || wanted === 'process'
+        ? { status: 'FAILURE' }
+        : { id: 'impossible' }),
+      ...(search
+        ? {
+            OR: [
+              { kind: { contains: search, mode: 'insensitive' } },
+              { label: { contains: search, mode: 'insensitive' } },
+              { errorMessage: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    /*
+     * Chaque source est paginée en parallèle puis fusionnée : l'administration
+     * lit un fil unique, mais la pagination reste juste (chaque source est
+     * interrogée à la bonne profondeur).
+     */
+    const skip = (safePage - 1) * safeLimit;
+    const [adminCount, productCount, processCount, adminLogs, productLogs, processFailures] =
+      await Promise.all([
+        this.prisma.adminLog.count({ where: whereAdmin }),
+        this.prisma.productChangeLog.count({ where: whereProduct }),
+        this.prisma.processEvent.count({ where: whereProcess }),
+        this.prisma.adminLog.findMany({
+          where: whereAdmin,
+          include: { admin: { select: { id: true, name: true, email: true } } },
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: safeLimit,
+        }),
+        this.prisma.productChangeLog.findMany({
+          where: whereProduct,
+          include: {
+            actor: { select: { id: true, name: true, email: true, role: true } },
+            product: {
+              select: { id: true, name: true, slug: true, boutiqueId: true },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: safeLimit,
+        }),
+        this.prisma.processEvent.findMany({
+          where: whereProcess,
+          include: {
+            actor: { select: { id: true, name: true, email: true, role: true } },
+            boutique: { select: { id: true, name: true, slug: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: safeLimit,
+        }),
+      ]);
+
+    const feed = [
+      ...adminLogs.map((l) => ({
+        id: `admin:${l.id}`,
+        source: 'admin' as const,
+        actorName: l.admin?.name ?? l.admin?.email ?? 'Administration',
+        actorRole: 'ADMIN',
+        action: l.action,
+        targetType: l.targetType ?? 'platform',
+        targetLabel: l.targetLabel ?? null,
+        boutiqueName: null as string | null,
+        details: l.details ?? null,
+        oldValue: null as string | null,
+        newValue: null as string | null,
+        createdAt: l.createdAt,
+      })),
+      ...productLogs.map((l) => ({
+        id: `product:${l.id}`,
+        source: 'seller' as const,
+        actorName: l.actor?.name ?? l.actor?.email ?? 'Système',
+        actorRole: l.actorRole,
+        action: l.field.startsWith('attr:') ? 'attribute.changed' : `${l.field}.changed`,
+        targetType: 'product',
+        targetLabel: l.product.name,
+        boutiqueName: null as string | null,
+        details: l.field,
+        oldValue: l.oldValue,
+        newValue: l.newValue,
+        createdAt: l.createdAt,
+      })),
+      ...processFailures.map((e) => ({
+        id: `process:${e.id}`,
+        source: 'process' as const,
+        actorName: e.actor?.name ?? e.boutique?.name ?? 'Système',
+        actorRole: e.actorRole ?? 'SYSTEM',
+        action: e.kind,
+        targetType: e.targetType ?? 'platform',
+        targetLabel: e.label,
+        boutiqueName: e.boutique?.name ?? null,
+        details: e.errorMessage,
+        oldValue: null as string | null,
+        newValue: null as string | null,
+        createdAt: e.createdAt,
+      })),
+    ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+    const total = adminCount + productCount + processCount;
+
+    return {
+      items: feed.slice(0, safeLimit),
+      total,
+      page: safePage,
+      limit: safeLimit,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+    };
+  }
+
+  /**
+   * Catégories d'une boutique et qualité de leurs fiches.
+   *
+   * Chaque boutique organise ses catégories comme elle l'entend. La
+   * plateforme décrit, pour chacune, les informations gouvernées attendues
+   * sur les fiches produits (le schéma) et mesure l'écart entre ce qui est
+   * attendu et ce qui est réellement renseigné : c'est ce qui permet de
+   * savoir où la qualité du catalogue peut être améliorée.
+   */
+  async getStoreCategories(boutiqueId: string) {
+    const boutique = await this.prisma.boutique.findUnique({
+      where: { id: boutiqueId },
+      select: { id: true, name: true, slug: true },
+    });
+    if (!boutique) throw new NotFoundException('Boutique introuvable');
+
+    const categories = await this.prisma.category.findMany({
+      where: { boutiqueId },
+      include: {
+        attributes: {
+          include: {
+            attributeDefinition: {
+              select: {
+                id: true,
+                key: true,
+                label: true,
+                dataType: true,
+                isActive: true,
+              },
+            },
+          },
+          orderBy: { displayOrder: 'asc' },
+        },
+        _count: { select: { products: true } },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    const detailed = await Promise.all(
+      categories.map(async (category) => {
+        const requiredIds = category.attributes
+          .filter((a) => a.isRequired)
+          .map((a) => a.attributeDefinitionId);
+
+        let complete = 0;
+        let total = 0;
+        if (requiredIds.length) {
+          const rows = await this.prisma.productAttribute.groupBy({
+            by: ['productId'],
+            where: {
+              attributeDefinitionId: { in: requiredIds },
+              product: { categoryId: category.id, isActive: true },
+            },
+            _count: { attributeDefinitionId: true },
+          });
+          total = await this.prisma.product.count({
+            where: { categoryId: category.id, isActive: true },
+          });
+          complete = rows.filter((r) => r._count.attributeDefinitionId >= requiredIds.length).length;
+        }
+
+        return {
+          id: category.id,
+          name: category.name,
+          slug: category.slug,
+          productsCount: category._count.products,
+          activeProducts: total,
+          completeProducts: complete,
+          requiredCount: requiredIds.length,
+          attributesCount: category.attributes.length,
+          attributes: category.attributes.map((link) => ({
+            id: link.id,
+            attributeDefinitionId: link.attributeDefinitionId,
+            key: link.attributeDefinition.key,
+            label: link.attributeDefinition.label,
+            dataType: link.attributeDefinition.dataType,
+            isActive: link.attributeDefinition.isActive,
+            isRequired: link.isRequired,
+            displayOrder: link.displayOrder,
+          })),
+        };
+      }),
+    );
+
+    return {
+      boutique,
+      categories: detailed,
     };
   }
 

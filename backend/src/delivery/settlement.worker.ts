@@ -1,5 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
+import { MonitoringService } from '../monitoring/monitoring.service';
 import { DeliveryService } from './delivery.service';
 
 /**
@@ -12,11 +14,14 @@ export class SettlementWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SettlementWorker.name);
   private readonly enabled: boolean;
   private readonly pollIntervalMs: number;
+  /** Identifiant de cette instance : visible dans l'écran « Santé ». */
+  private readonly instance = `settlement-${process.pid}-${randomUUID().slice(0, 8)}`;
   private timer: NodeJS.Timeout | null = null;
   private running = false;
 
   constructor(
     private readonly deliveryService: DeliveryService,
+    private readonly monitoring: MonitoringService,
     config: ConfigService,
   ) {
     this.enabled =
@@ -54,9 +59,27 @@ export class SettlementWorker implements OnModuleInit, OnModuleDestroy {
           `[settlement-worker] cycle: released=${res.releasedCount}, skipped=${res.skippedCount}`,
         );
       }
+      // Battement de cœur : prouve que le worker tourne encore.
+      await this.monitoring.beat(
+        'settlement',
+        {
+          intervalMs: this.pollIntervalMs,
+          released: res.releasedCount,
+          skipped: res.skippedCount,
+        },
+        this.instance,
+      );
       return { releasedCount: res.releasedCount, skippedCount: res.skippedCount };
     } catch (err) {
       this.logger.error(`[settlement-worker] erreur cycle: ${(err as Error).message}`);
+      await this.monitoring.beat(
+        'settlement',
+        {
+          intervalMs: this.pollIntervalMs,
+          error: (err as Error).message,
+        },
+        this.instance,
+      );
       return null;
     } finally {
       this.running = false;

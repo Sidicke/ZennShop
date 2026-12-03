@@ -18,6 +18,7 @@ import {
   toOrderRecord,
 } from "@/lib/api/mappers";
 import { ordersApi } from "@/lib/api/orders";
+import { getSessionId } from "@/lib/traffic";
 import type { OrderStatus, PaymentMethod } from "@/types/dashboard";
 
 /* ————————————————————————————————————————————————
@@ -371,6 +372,10 @@ export async function placeCustomerOrder(
         pointsToUse: input.pointsToUse,
         paymentMethod: toApiPaymentMethod(input.paymentMethod),
         acceptedLegalDocs: input.acceptedLegalDocs,
+        // Session de navigation : elle relie la commande au trafic mesuré,
+        // c'est ce qui rend la conversion mesurable côté administration.
+        sessionId:
+          typeof window !== "undefined" ? getSessionId() : undefined,
       }, input.idempotencyKey);
       const record: OrderRecord = {
         ...toOrderRecord(api),

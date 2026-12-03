@@ -10,7 +10,7 @@ import { Avatar } from "@/components/dashboard/ui/Avatar";
 import { EmptyState } from "@/components/dashboard/ui/EmptyState";
 import { TableSkeleton } from "@/components/dashboard/ui/Skeleton";
 import { Icon } from "@/components/dashboard/icons";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn, timeAgo, cappedListLabel, formatVariationPercent } from "@/lib/utils";
 import { UserRoleBadge, UserStatusBadge } from "@/components/admin/users/UserBadges";
 import { AdminKpiButton } from "@/components/admin/ui/AdminBits";
 import type { AdminUserRole, AdminUserRow, AdminUserStatus } from "@/types/admin";
@@ -92,6 +92,19 @@ export default function UsersPage() {
 
   const kpis = data?.kpis;
 
+  /**
+   * Libellé honnête : l'API admin plafonne les lignes renvoyées à 300.
+   * Sans cette mention, « 300 utilisateurs » contredit le KPI « 387 ».
+   */
+  const listLabel = cappedListLabel({
+    shown: filtered.length,
+    loaded: data?.rows.length ?? 0,
+    total: kpis?.total ?? 0,
+    noun: "utilisateur",
+    filtered: Boolean(query.trim()) || role !== "all" || status !== "all",
+    defaultSubtitle: "Tous les comptes de la plateforme",
+  });
+
   /** Export CSV réel des lignes filtrées (doc 06 §4 : export secondaire) */
   const exportCsv = () => {
     const rows: AdminUserRow[] = filtered;
@@ -156,7 +169,7 @@ export default function UsersPage() {
           label="Nouveaux (30 j)"
           value={String(kpis?.newUsers ?? "-")}
           tone="green"
-          hint={kpis ? `+${kpis.newUsersChangePercent}% vs mois dernier` : undefined}
+          hint={kpis ? `${formatVariationPercent(kpis.newUsersChangePercent) ?? "—"} vs mois dernier` : undefined}
         />
       </div>
 
@@ -209,8 +222,8 @@ export default function UsersPage() {
 
       <DashboardCard className="p-6">
         <CardHeader
-          title={`${filtered.length} utilisateur${filtered.length > 1 ? "s" : ""}`}
-          subtitle={query || role !== "all" || status !== "all" ? "Résultat du filtre actif" : "Tous les comptes de la plateforme"}
+          title={listLabel.title}
+          subtitle={listLabel.subtitle}
           action={
             <select
               value={sort}

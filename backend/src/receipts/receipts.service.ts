@@ -10,6 +10,7 @@ import {
   renderReceiptPdf,
   renderRefundVoucherPdf,
   renderWithdrawalVoucherPdf,
+  type BoutiqueIdentity,
   type ReceiptSnapshot,
   type RefundVoucherSnapshot,
   type WithdrawalVoucherSnapshot,
@@ -18,6 +19,36 @@ import {
 const GUEST_RECEIPT_TTL_HOURS = 72;
 const guestReceiptKey = (tokenHash: string) => `receipt-guest:${tokenHash}`;
 const sha256Hex = (value: string) => createHash('sha256').update(value).digest('hex');
+
+/** Projection Prisma minimale pourComposer l'identité de la boutique vendeuse. */
+const BOUTIQUE_IDENTITY_SELECT = {
+  name: true,
+  tagline: true,
+  email: true,
+  phone: true,
+  city: true,
+  country: true,
+  logoImage: true,
+  deliveryShortLabel: true,
+};
+
+type BoutiqueIdentityRow = {
+  name: string;
+  tagline: string | null;
+  email: string | null;
+  phone: string | null;
+  city: string | null;
+  country: string | null;
+  logoImage: string | null;
+  deliveryShortLabel: string | null;
+};
+
+/** « Livraison 48h » → « 48h » (le libellé de la ligne est déjà « Délai de livraison »). */
+function deliveryDelayLabel(value?: string | null): string | null {
+  const raw = (value ?? '').trim();
+  if (!raw) return null;
+  return raw.replace(/^livraison\s+/i, '') || null;
+}
 
 function formatDocumentNumber(prefix: 'PAY' | 'WDR' | 'RFD', date: Date): string {
   const y = date.getUTCFullYear();
@@ -114,7 +145,7 @@ export class ReceiptsService {
   private async authorizedOrder(orderId: string, user: AuthenticatedUser) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, ...this.scope(user) },
-      include: { boutique: { select: { name: true } }, items: true },
+      include: { boutique: { select: BOUTIQUE_IDENTITY_SELECT }, items: true },
     });
     if (!order) throw new NotFoundException('Reçu indisponible.');
     return order;
@@ -130,11 +161,40 @@ export class ReceiptsService {
     return base;
   }
 
+  /** Résout le logo de boutique en URL exploitable par le renderer PDF. */
+  private resolveLogoUrl(logoImage?: string | null): string | null {
+    const value = (logoImage ?? '').trim();
+    if (!value) return null;
+    if (value.startsWith('data:') || /^https?:\/\//i.test(value)) return value;
+    if (value.startsWith('/')) {
+      try {
+        return new URL(value, this.resolveFrontendOrigin().origin).toString();
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /** Compose l'identité boutique affichée en tête des justificatifs. */
+  private buildBoutiqueIdentity(boutique: BoutiqueIdentityRow): BoutiqueIdentity {
+    return {
+      name: boutique.name,
+      tagline: boutique.tagline,
+      email: boutique.email,
+      phone: boutique.phone,
+      city: boutique.city,
+      country: boutique.country,
+      logoImage: this.resolveLogoUrl(boutique.logoImage),
+    };
+  }
+
   private async issueForPaidOrder(order: {
-    id: string; reference: string; customerName: string; boutiqueId: string;
+    id: string; reference: string; customerName: string; customerEmail: string | null;
+    address: string | null; city: string | null; country: string | null; boutiqueId: string;
     paidAt: Date | null; paymentMethod: string; paymentRef: string | null; status: string;
     deliveryPrice: Prisma.Decimal; total: Prisma.Decimal; pointsUsed: number;
-    boutique: { name: string };
+    boutique: BoutiqueIdentityRow;
     items: { productName: string; variantLabel: string | null; quantity: number; unitPrice: Prisma.Decimal }[];
   }) {
     const existing = await this.prisma.receipt.findUnique({ where: { orderId: order.id } });
@@ -165,7 +225,13 @@ export class ReceiptsService {
       issuedAt: issuedAt.toISOString(),
       orderReference: order.reference,
       storeName: order.boutique.name,
+      boutique: this.buildBoutiqueIdentity(order.boutique),
       customerName: order.customerName,
+      customerEmail: order.customerEmail,
+      customerAddress: order.address,
+      customerCity: order.city,
+      customerCountry: order.country,
+      deliveryLabel: deliveryDelayLabel(order.boutique.deliveryShortLabel),
       paymentMethod: 'PayDunya (confirmé)',
       paymentReference: order.paymentRef,
       items: order.items.map(i => ({ name: i.productName, variant: i.variantLabel, quantity: i.quantity, unitPrice: i.unitPrice.toFixed(2) })),
@@ -207,7 +273,7 @@ export class ReceiptsService {
         reference: { equals: normalizedRef, mode: 'insensitive' },
         customerEmail: { equals: normalizedEmail, mode: 'insensitive' },
       },
-      include: { boutique: { select: { name: true } }, items: true },
+      include: { boutique: { select: BOUTIQUE_IDENTITY_SELECT }, items: true },
     });
     if (!order || !order.customerEmail) return genericResponse;
 
@@ -264,8 +330,8 @@ export class ReceiptsService {
       include: {
         boutique: {
           select: {
+            ...BOUTIQUE_IDENTITY_SELECT,
             id: true,
-            name: true,
             owner: { select: { id: true, name: true, email: true } },
           },
         },
@@ -336,6 +402,7 @@ export class ReceiptsService {
       issuedAt: issuedAt.toISOString(),
       withdrawalId: withdrawal.id,
       boutiqueName: withdrawal.boutique.name,
+      boutique: this.buildBoutiqueIdentity(withdrawal.boutique),
       sellerName: withdrawal.boutique.owner?.name || withdrawal.boutique.owner?.email || 'Vendeur',
       sellerEmail: withdrawal.boutique.owner?.email || '',
       paymentDestination: maskPaymentDestination(withdrawal.paymentInfo),
@@ -431,9 +498,22 @@ export class ReceiptsService {
     const refund = await this.prisma.refundRequest.findFirst({
       where: { id: refundId, ...this.refundScope(user) },
       include: {
-        boutique: { select: { id: true, name: true } },
+        boutique: { select: { ...BOUTIQUE_IDENTITY_SELECT, id: true } },
         client: { select: { id: true, name: true, email: true } },
-        order: { select: { id: true, reference: true, total: true, paidAt: true, paymentRef: true, customerName: true } },
+        order: {
+          select: {
+            id: true,
+            reference: true,
+            total: true,
+            paidAt: true,
+            paymentRef: true,
+            customerName: true,
+            customerEmail: true,
+            address: true,
+            city: true,
+            country: true,
+          },
+        },
       },
     });
     if (!refund) throw new NotFoundException('Justificatif de remboursement indisponible.');
@@ -508,7 +588,12 @@ export class ReceiptsService {
       orderReference: refund.order.reference,
       originalPaymentReference: refund.order.paymentRef,
       boutiqueName: refund.boutique.name,
+      boutique: this.buildBoutiqueIdentity(refund.boutique),
       customerName: refund.order.customerName || refund.client?.name || 'Client',
+      customerEmail: refund.order.customerEmail ?? refund.client?.email ?? null,
+      customerAddress: refund.order.address,
+      customerCity: refund.order.city,
+      customerCountry: refund.order.country,
       reason: refund.reason,
       resolutionText: refund.resolutionText ?? null,
       amount: refundedAmount,

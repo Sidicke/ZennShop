@@ -16,7 +16,9 @@ import { BoutiqueOwnerGuard } from '../boutiques/guards/boutique-owner.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
 import { Roles } from '../common/decorators/roles.decorator';
+import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface';
 import { CreateProductDto } from './dto/create-product.dto';
+import { CreateReviewDto } from './dto/create-review.dto';
 import { QueryProductsDto } from './dto/query-products.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { ProductsService } from './products.service';
@@ -51,8 +53,15 @@ export class ProductsController {
   @HttpCode(HttpStatus.CREATED)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Créer un produit dans une boutique' })
-  create(@Param('boutiqueId') boutiqueId: string, @Body() dto: CreateProductDto) {
-    return this.productsService.create(boutiqueId, dto);
+  create(
+    @Param('boutiqueId') boutiqueId: string,
+    @Body() dto: CreateProductDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.productsService.create(boutiqueId, dto, {
+      id: user.id,
+      role: user.role,
+    });
   }
 
   @Get('boutique/:boutiqueId/:id')
@@ -73,8 +82,12 @@ export class ProductsController {
     @Param('boutiqueId') boutiqueId: string,
     @Param('id') id: string,
     @Body() dto: UpdateProductDto,
+    @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.productsService.update(boutiqueId, id, dto);
+    return this.productsService.update(boutiqueId, id, dto, {
+      id: user.id,
+      role: user.role,
+    });
   }
 
   @Delete('boutique/:boutiqueId/:id')
@@ -133,5 +146,21 @@ export class ProductsController {
   })
   findOnePublicBySlug(@Param('slug') slug: string) {
     return this.productsService.findOnePublicBySlug(slug);
+  }
+
+  // ===== Avis client =====
+
+  /**
+   * Dépose un avis — réservé aux clients ayant acheté le produit.
+   * La route n'est PAS publique : sans session, il n'y a pas d'acheteur.
+   */
+  @Post('public/:id/reviews')
+  @ApiOperation({ summary: 'Dépose un avis sur un produit acheté' })
+  createReview(
+    @Param('id') id: string,
+    @Body() dto: CreateReviewDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.productsService.createReview(id, user, dto);
   }
 }

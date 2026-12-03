@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { IdempotencyService } from '../common/services/idempotency.service';
 import { SellerEligibilityService } from '../common/services/seller-eligibility.service';
 import { MailService } from '../mail/mail.service';
+import { TrackingService } from '../tracking/tracking.service';
 import { CreatePayDunyaTransactionDto } from './dto/create-paydunya-transaction.dto';
 import { OrderStatus, PaymentMethod, Prisma, SubscriptionStatus } from '@prisma/client';
 import { resolveCommission } from '../finance/commission';
@@ -37,6 +38,7 @@ export class PayDunyaService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly idempotencyService: IdempotencyService,
+    private readonly tracking: TrackingService,
     @Optional() private readonly mailService?: MailService,
     @Optional() private readonly eligibility?: SellerEligibilityService,
   ) {}
@@ -986,6 +988,25 @@ export class PayDunyaService {
     this.logger.log(
       `[PayDunya] Commande #${order.reference} marquée comme PAYÉE via PayDunya.`,
     );
+
+    // Trace du traitement : l'encaissement est un flux qu'on doit pouvoir
+    // retrouver en cas de litige (« mon paiement n'est pas passé »).
+    await this.tracking.record({
+      kind: 'payment.settled',
+      label: `Commande #${order.reference} encaissée`,
+      actorRole: 'CUSTOMER',
+      boutiqueId: order.boutiqueId,
+      targetType: 'order',
+      targetId: order.id,
+      context: {
+        reference: order.reference,
+        amount: Number(order.total),
+        currency: 'XOF',
+        provider: 'PAYDUNYA',
+        transactionId,
+      },
+    });
+
     return settled;
   }
 

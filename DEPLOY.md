@@ -69,6 +69,21 @@ cd ..
 > **Ne jamais exécuter `prisma db push --accept-data-loss` ni `prisma/seed.ts` en production.**  
 > Les scripts de seed de démonstration sont volontairement exclus du dossier `Production`.
 
+> **Une migration déjà appliquée ne se réécrit jamais.** Prisma ne rejoue pas une
+> migration présente dans `_prisma_migrations` : si son fichier SQL est modifié
+> après coup, la base ne recevra pas le changement et l'application partira sur
+> une colonne inexistante. Toute correction passe par **une nouvelle migration**.
+>
+> Après `migrate deploy`, vérifier que le schéma et la base sont d'accord :
+> ```bash
+> cd backend && npx prisma migrate diff \
+>   --from-schema-datasource prisma/schema.prisma \
+>   --to-schema-datamodel prisma/schema.prisma --exit-code
+> # attend : « No difference detected. »
+> ```
+> Une dérive ici est un bug de déploiement : l'application peut démarrer et
+> échouer plus tard, sur une requête précise, sans que rien ne le dise.
+
 ---
 
 ## 5. Déploiement Docker Compose
@@ -80,6 +95,38 @@ docker compose -f docker-compose.prod.yml up -d postgres
 docker compose -f docker-compose.prod.yml run --rm backend npx prisma migrate deploy
 docker compose -f docker-compose.prod.yml up -d backend frontend
 ```
+
+### Reverse proxy (nginx) — obligatoire
+
+Les deux services n'écoutent que sur la boucle locale (`127.0.0.1:3000` et
+`127.0.0.1:3001`) : **seul nginx est exposé sur l'Internet**. Un modèle prêt
+à l'emploi est fourni : `deploy/nginx/zennshop.conf`.
+
+```bash
+cp deploy/nginx/zennshop.conf /etc/nginx/sites-available/zennshop
+ln -s /etc/nginx/sites-available/zennshop /etc/nginx/sites-enabled/
+certbot --nginx -d zennshop.com -d api.zennshop.com
+nginx -t && systemctl reload nginx
+```
+
+Topologie retenue :
+
+| Domaine | Service | Rôle |
+|---|---|---|
+| `zennshop.com` | `127.0.0.1:3001` (Next.js) | vitrine, espaces client/vendeur/admin |
+| `api.zennshop.com` | `127.0.0.1:3000` (NestJS) | API REST + WebSocket Socket.IO |
+
+Le fichier fourni couvre : terminaison TLS, HSTS, compression, limite de débit
+sur `/api/v1/auth/login`, **montée en WebSocket** de `/socket.io/` (sans elle
+la messagerie temps réel ne s'ouvre jamais), taille des uploads (12 Mo, pour
+les pièces KYC) et remontée de l'IP réelle (`X-Forwarded-For`, indispensable
+car le rate limiting de l'API est par IP).
+
+> **Le relais `/api/v1` n'existe qu'en développement.** En production, le
+> navigateur appelle `https://api.zennshop.com/api/v1` directement, et le CORS
+> de l'API autorise l'origine `https://zennshop.com` (`CORS_ORIGINS`). Le
+> trafic API ne transite donc pas par le serveur Next : un incident du
+> frontend n'interdit pas de vendre.
 
 ---
 

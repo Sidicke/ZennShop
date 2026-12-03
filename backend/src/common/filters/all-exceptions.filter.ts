@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
+import { MonitoringService } from '../../monitoring/monitoring.service';
 
 /**
  * Global Exception Filter — Anti Information Leakage (CWE-209).
@@ -30,7 +31,10 @@ const HTTP_ERROR_LABELS: Record<number, string> = {
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger(AllExceptionsFilter.name);
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly monitoring?: MonitoringService,
+  ) {}
 
   catch(exception: unknown, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
@@ -42,6 +46,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Une erreur interne est survenue. Veuillez réessayer ultérieurement.';
     let error = 'Internal Server Error';
+    let stack: string | undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -56,6 +61,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       } else {
         message = String(res);
       }
+      stack = exception.stack;
     } else {
       const err = exception as {
         name?: string;
@@ -92,6 +98,22 @@ export class AllExceptionsFilter implements ExceptionFilter {
           message = err?.message || 'Internal server error';
         }
       }
+      stack = err?.stack;
+    }
+
+    // Les erreurs 5xx sont des incidents de production : elles sont
+    // enregistrées pour être suivies et traitées, pas seulement journalisées
+    // dans la console du conteneur (invisible depuis l'extérieur).
+    if (status >= 500) {
+      const route =
+        (request as Request & { route?: { path?: string } }).route?.path ?? request.path;
+      void this.monitoring?.recordError({
+        kind: 'server',
+        source: `${request.method} ${route}`,
+        message: `${error}: ${typeof message === 'string' ? message : message[0]}`,
+        stack: stack ?? null,
+        context: { status, path: request.originalUrl ?? request.url },
+      });
     }
 
     response.status(status).json({

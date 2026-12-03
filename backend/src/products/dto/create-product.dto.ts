@@ -11,6 +11,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { ProductAttributeInputDto } from '../../metadata/dto/product-attribute.dto';
 
 export class CreateVariantDto {
   @IsString() name: string;
@@ -58,4 +59,19 @@ export class CreateProductDto {
 
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => CreateVariantDto)
   variants?: CreateVariantDto[];
+
+  /**
+   * Valeurs d'attributs du produit, validées contre le schéma de la
+   * catégorie (cf. MetadataService.normalizeAttributeInputs).
+   */
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => ProductAttributeInputDto)
+  attributes?: ProductAttributeInputDto[];
+
+  /**
+   * Métadonnées libres du vendeur (non gouvernées par le schéma) :
+   * informations informelles, délai, garantie commerciale… Scalaires
+   * uniquement.
+   */
+  @IsOptional()
+  extraMetadata?: Record<string, unknown>;
 }

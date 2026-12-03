@@ -18,14 +18,19 @@ export interface CatalogueQuery {
   sort?: "newest" | "price_asc" | "price_desc" | "popular";
   page?: number;
   limit?: number;
+  /** Filtres par métadonnée : `clé:valeur` (répétable) */
+  attr?: string[];
 }
 
 function toQueryString(query: CatalogueQuery): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
-    if (value !== undefined && value !== null && value !== "") {
-      params.set(key, String(value));
+    if (value === undefined || value === null || value === "") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) params.append(key, String(item));
+      continue;
     }
+    params.set(key, String(value));
   }
   const qs = params.toString();
   return qs ? `?${qs}` : "";

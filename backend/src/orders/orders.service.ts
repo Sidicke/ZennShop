@@ -20,6 +20,7 @@ import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
 import { MessagingService } from '../messaging/messaging.service';
 import { IdempotencyService } from '../common/services/idempotency.service';
 import { paydunyaOrderSlotKey, PAYDUNYA_SLOT_READY, PAYMENT_RECORD_EXPIRY, assertNoPayableInvoice } from '../paydunya/payment-intent';
+import { TrackingService } from '../tracking/tracking.service';
 
 const NEARBY_BENIN_CITIES = [
   'abomey-calavi', 'calavi', 'sèmè-kpodji', 'seme-kpodji', 'porto-novo',
@@ -45,6 +46,7 @@ export class OrdersService {
     private readonly notificationsService: NotificationsService,
     private readonly messagingService: MessagingService,
     private readonly idempotencyService: IdempotencyService,
+    private readonly tracking: TrackingService,
     @Optional() private readonly eligibility?: SellerEligibilityService,
     @Optional() private readonly legalService?: LegalService,
   ) {}
@@ -227,6 +229,9 @@ export class OrdersService {
           deliveryPrice,
           total: finalTotal,
           notes: dto.notes,
+          // Session de navigation qui a produit la commande : c'est le lien
+          // entre le trafic mesuré et la vente (une session qui convertit).
+          sessionId: dto.sessionId ?? null,
           items: { create: lines.map((l) => ({ ...l, unitPrice: l.unitPrice })) },
         },
         include: { items: true },
@@ -355,6 +360,26 @@ export class OrdersService {
     if (result.outOfStock.length > 0) {
       void this.notifySellerLowStock(boutiqueId, result.outOfStock);
     }
+
+    // Trace du traitement : la commande est le premier maillon du parcours
+    // (commande → paiement → expédition). Si un vendeur signale un problème,
+    // on part de cette trace pour remonter le fil.
+    await this.tracking.record({
+      kind: 'order.created',
+      label: `Commande #${result.order.reference}`,
+      actorId: userId ?? null,
+      actorRole: userId ? 'CUSTOMER' : 'GUEST',
+      boutiqueId,
+      targetType: 'order',
+      targetId: result.order.id,
+      context: {
+        reference: result.order.reference,
+        amount: Number(result.order.total),
+        currency: 'XOF',
+        items: result.order.items?.length ?? 0,
+        paymentMethod: result.order.paymentMethod,
+      },
+    });
 
     const view = {
       ...this.toOrderView(result.order),
@@ -620,6 +645,20 @@ export class OrdersService {
       boutiqueId,
       dto.reason?.trim(),
     );
+
+    await this.tracking.record({
+      kind: 'order.cancelled',
+      label: `Commande #${cancelled.reference} annulée`,
+      actorRole: 'CUSTOMER',
+      boutiqueId,
+      targetType: 'order',
+      targetId: cancelled.id,
+      context: {
+        reference: cancelled.reference,
+        amount: Number(cancelled.total),
+        reason: dto.reason?.trim() ?? null,
+      },
+    });
 
     // Confirmation par e-mail au client (si adresse fournie à la commande).
     // Fire-and-forget : un échec d'envoi ne remet jamais en cause l'annulation.

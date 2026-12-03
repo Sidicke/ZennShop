@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { useAsyncResource } from "./useAsyncResource";
 import { adminService } from "@/services/adminService";
+import { serviceDownMessage } from "@/lib/api/errorMessages";
 import type { AdminAnalyticsData } from "@/types/admin";
 
 /**
@@ -14,5 +15,5 @@ export function useAdminAnalytics(period: AdminAnalyticsData["period"] = "30_day
     () => adminService.getAnalytics(period),
     [period]
   );
-  return useAsyncResource(fetcher, "Impossible de charger les analyses de la plateforme.");
+  return useAsyncResource(fetcher, serviceDownMessage());
 }

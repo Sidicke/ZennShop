@@ -3,6 +3,7 @@
 import { ResponsiveContainer, LineChart, Line, Tooltip } from "recharts";
 import { useState } from "react";
 import { DashboardCard, CardHeader } from "@/components/dashboard/ui/DashboardCard";
+import { ChartZoom } from "@/components/dashboard/ui/ChartZoom";
 import { Skeleton } from "@/components/dashboard/ui/Skeleton";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/lib/i18n";
@@ -43,37 +44,8 @@ export function OrdersVolumeChart({
   const max = Math.max(...values, 1);
   const maxOrders = Math.max(...volume.map((p) => p.orders), 1);
 
-  return (
-    <DashboardCard className="p-6">
-      <CardHeader
-        title="Order volume"
-        subtitle="Évolution des commandes et du GMV sur les 14 derniers jours"
-        action={
-          <div className="flex items-center gap-1 rounded-xl border border-line bg-surface p-1">
-            {(
-              [
-                { id: "orders", label: "Volume" },
-                { id: "gmv", label: "GMV" },
-              ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                onClick={() => setMetric(m.id)}
-                aria-pressed={metric === m.id}
-                className={cn(
-                  "rounded-lg px-2.5 py-1 font-mono text-[10px] font-semibold transition-colors",
-                  metric === m.id
-                    ? "bg-blue-700 text-white shadow-sm shadow-blue-700/20"
-                    : "text-ink-600 hover:text-ink-950"
-                )}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-        }
-      />
-
+  const content = (expanded: boolean) => (
+    <>
       {/* Légende de lecture */}
       <p className="mt-1 font-mono text-[10px] text-ink-400">
         {metric === "orders"
@@ -81,7 +53,7 @@ export function OrdersVolumeChart({
           : `GMV total : ${formatPrice(volume.reduce((s, p) => s + p.gmvFcfa, 0))}`}
       </p>
 
-      <div className="mt-4 h-40 w-full relative">
+      <div className={cn("mt-4 w-full relative", expanded ? "h-[60vh]" : "h-40")}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={volume} margin={{ top: 10, right: 0, left: 0, bottom: 0 }}>
             <Tooltip
@@ -119,6 +91,49 @@ export function OrdersVolumeChart({
         <span>{volume[Math.floor(volume.length / 2)]?.label}</span>
         <span>{volume[volume.length - 1]?.label}</span>
       </div>
+    </>
+  );
+
+  return (
+    <DashboardCard className="p-6">
+      <CardHeader
+        title="Order volume"
+        subtitle="Évolution des commandes et du GMV sur les 14 derniers jours"
+        action={
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 rounded-xl border border-line bg-surface p-1">
+              {(
+                [
+                  { id: "orders", label: "Volume" },
+                  { id: "gmv", label: "GMV" },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => setMetric(m.id)}
+                  aria-pressed={metric === m.id}
+                  className={cn(
+                    "rounded-lg px-2.5 py-1 font-mono text-[10px] font-semibold transition-colors",
+                    metric === m.id
+                      ? "bg-blue-700 text-white shadow-sm shadow-blue-700/20"
+                      : "text-ink-600 hover:text-ink-950"
+                  )}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <ChartZoom
+              title="Order volume"
+              subtitle="Évolution des commandes et du GMV sur les 14 derniers jours."
+            >
+              {content}
+            </ChartZoom>
+          </div>
+        }
+      />
+
+      {content(false)}
     </DashboardCard>
   );
 }

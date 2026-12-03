@@ -139,11 +139,61 @@ export function roleHomePath(
 }
 
 /**
- * Formatte une date selon la langue active.
- * @param iso - Date ISO 8601 ou objet Date
- * @param lang - "fr" (défaut) ou "en"
- * @param options - Options Intl.DateTimeFormat optionnelles
+ * Libellé honnête d'une liste dont le backend plafonne le nombre de lignes
+ * renvoyées (les endpoints admin renvoient au maximum 300 lignes).
+ *
+ * - liste complète  : « 300 sur 387 utilisateurs » + mention du plafond
+ * - filtre actif    : on rappelle que le filtre porte sur les lignes chargées
+ *
+ * Sans cette mention, le compteur de la table contredit le KPI affiché et
+ * laisse croire que la liste est exhaustive.
  */
+export function cappedListLabel(opts: {
+  /** lignes affichées après application du filtre */
+  shown: number;
+  /** lignes réellement renvoyées par l'API */
+  loaded: number;
+  /** total réel sur la plateforme */
+  total: number;
+  /** singulier, sans "s" (utilisateur, commande, boutique, abonnement) */
+  noun: string;
+  /** un filtre est-il actif ? */
+  filtered: boolean;
+  /** sous-titre utilisé quand rien n'est plafonné */
+  defaultSubtitle: string;
+}): { title: string; subtitle: string } {
+  const { shown, loaded, total, noun, filtered, defaultSubtitle } = opts;
+  const plural = (n: number) => `${n} ${noun}${n > 1 ? "s" : ""}`;
+  const capped = loaded > 0 && loaded < total;
+
+  if (filtered) {
+    return {
+      title: plural(shown),
+      subtitle: capped
+        ? `Résultat du filtre actif sur les ${loaded} ${noun}s chargés — ${total} au total`
+        : "Résultat du filtre actif",
+    };
+  }
+
+  if (capped) {
+    return {
+      title: `${shown} sur ${total} ${noun}${total > 1 ? "s" : ""}`,
+      subtitle: `Affichage limité aux ${loaded} ${noun}s les plus récents — ${total} au total`,
+    };
+  }
+
+  return { title: plural(shown), subtitle: defaultSubtitle };
+}
+
+/**
+ * Signe d'une variation en pourcentage, sans produire « +-100 % » :
+ * renvoie « +12 % », « -8 % » ou null si la variation n'est pas exploitable.
+ */
+export function formatVariationPercent(value: number | null | undefined): string | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  return `${value >= 0 ? "+" : ""}${value}%`;
+}
+
 export function formatDate(
   iso: string | Date,
   lang: "fr" | "en" = "fr",

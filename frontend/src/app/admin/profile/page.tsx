@@ -78,8 +78,9 @@ export default function AdminProfilePage() {
               <div className="text-right font-mono text-[10px] text-ink-400">
                 <p>Compte créé le {new Date(data.user.joinedAt).toLocaleDateString("fr-FR")}</p>
                 <p className="mt-1 text-ink-500">
-                  Mot de passe modifié il y a{" "}
-                  {data.security.passwordLastChangedAt ? timeAgo(data.security.passwordLastChangedAt) : "-"}
+                  {data.security.passwordLastChangedAt
+                    ? `Mot de passe modifié il y a ${timeAgo(data.security.passwordLastChangedAt)}`
+                    : "Mot de passe jamais modifié"}
                 </p>
               </div>
             </div>

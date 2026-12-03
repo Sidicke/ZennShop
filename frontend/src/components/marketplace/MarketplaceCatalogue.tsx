@@ -6,6 +6,7 @@ import type { ApiPublicProduct } from "@/lib/api/types";
 import ProductCard from "@/components/client/ProductCard";
 import { GridSkeleton } from "@/components/client/ui/Skeleton";
 import { EmptyState } from "@/components/client/ui/EmptyState";
+import MarketplaceFacets from "@/components/marketplace/MarketplaceFacets";
 import { IconAlert, IconPackage } from "@/components/client/icons";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,8 @@ export default function MarketplaceCatalogue({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Filtres de métadonnées actifs — format `clé:valeur` */
+  const [attrFilters, setAttrFilters] = useState<string[]>([]);
 
   const load = useCallback(
     (nextPage: number) => {
@@ -51,6 +54,7 @@ export default function MarketplaceCatalogue({
           category: category ?? undefined,
           page: nextPage,
           limit: PAGE_SIZE,
+          attr: attrFilters.length ? attrFilters : undefined,
         })
         .then((res) => {
           setItems((prev) =>
@@ -68,13 +72,18 @@ export default function MarketplaceCatalogue({
           setLoadingMore(false);
         });
     },
-    [sort, category]
+    [sort, category, attrFilters]
   );
 
   useEffect(() => {
     const t = window.setTimeout(() => load(1), 0);
     return () => window.clearTimeout(t);
   }, [load]);
+
+  // Changer de filtre de métadonnées ramène à la première page
+  useEffect(() => {
+    setPage(1);
+  }, [attrFilters]);
 
   const hasMore = (items?.length ?? 0) < total;
 
@@ -111,6 +120,40 @@ export default function MarketplaceCatalogue({
             className="ml-1 flex h-4 w-4 items-center justify-center rounded-full hover:bg-black/10 hover:text-terracotta"
           >
             ✕
+          </button>
+        </div>
+      )}
+
+      {/* Facettes de métadonnées — attributs filtrables de la catégorie */}
+      <MarketplaceFacets
+        category={category}
+        selected={attrFilters}
+        onChange={setAttrFilters}
+      />
+
+      {attrFilters.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-midnight-950/55">
+            Filtres appliqués :
+          </span>
+          {attrFilters.map((token) => (
+            <button
+              key={token}
+              type="button"
+              onClick={() =>
+                setAttrFilters((prev) => prev.filter((t) => t !== token))
+              }
+              className="cursor-pointer rounded-full bg-midnight-950 px-3 py-1 font-mono text-[11px] font-semibold text-gold-300 transition-colors hover:bg-midnight-800"
+            >
+              {token} ✕
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setAttrFilters([])}
+            className="cursor-pointer text-xs font-semibold text-midnight-950/50 underline underline-offset-2 hover:text-midnight-950"
+          >
+            Tout effacer
           </button>
         </div>
       )}

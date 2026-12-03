@@ -12,8 +12,8 @@ import { SeoQualityIndicator } from "@/components/dashboard/SeoQualityIndicator"
 import { Icon } from "@/components/dashboard/icons";
 import { dashboardService } from "@/services/dashboardService";
 import { useProducts } from "@/hooks/useProducts";
-import { shopsApi } from "@/lib/api";
-import type { ApiShop } from "@/lib/api";
+import { metadataApi, shopsApi } from "@/lib/api";
+import type { ApiShop, ApiSchemaAttribute } from "@/lib/api";
 import { useSession } from "@/lib/useSession";
 import type { BrandOption, CategoryOption, NewProductDraft } from "@/types/dashboard";
 
@@ -128,7 +128,7 @@ function SectionHeader({
   title,
   description,
 }: {
-  icon: "package" | "wallet" | "basket" | "store" | "more" | "eye" | "sparkle";
+  icon: "package" | "wallet" | "basket" | "store" | "more" | "eye" | "sparkle" | "tag";
   title: string;
   description: string;
 }) {
@@ -207,28 +207,76 @@ function NouveauProduitForm() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [kycStatus, setKycStatus] = useState<string | null>(null);
 
+  /* ---- Schéma d'attributs de la catégorie (fiche technique) ---------------
+   * Le schéma est décidé par la plateforme : le vendeur ne fait que le
+   * remplir. La catégorie choisie détermine les champs affichés.
+   * ------------------------------------------------------------------- */
+  const [schema, setSchema] = useState<ApiSchemaAttribute[] | null>(null);
+  const [attributeValues, setAttributeValues] = useState<Record<string, string>>({});
+
+  const setAttribute = (key: string, value: string) =>
+    setAttributeValues((prev) => ({ ...prev, [key]: value }));
+
+  useEffect(() => {
+    const categoryId = form.categoryId;
+    if (!categoryId || categoryId === "__new__") {
+      setSchema(null);
+      setAttributeValues({});
+      return;
+    }
+    let cancelled = false;
+    metadataApi
+      .categorySchema(categoryId)
+      .then((res) => {
+        if (cancelled) return;
+        setSchema(res.attributes ?? []);
+        setAttributeValues({});
+      })
+      .catch(() => {
+        if (!cancelled) setSchema([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [form.categoryId]);
+
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
 
   const fetchCategories = useCallback(() => {
+    const boutiqueId = selectedBoutiqueId || getBoutiqueId();
+    if (!boutiqueId) return;
     dashboardService
-      .getCategories()
+      .getCategories(boutiqueId)
       .then(setCategories)
       .catch(() => setCategoriesError(true));
-  }, []);
+  }, [selectedBoutiqueId]);
   useEffect(() => {
     fetchCategories();
   }, [fetchCategories]);
 
   const fetchBrands = useCallback(() => {
+    const boutiqueId = selectedBoutiqueId || getBoutiqueId();
+    if (!boutiqueId) return;
     dashboardService
-      .getBrands()
+      .getBrands(boutiqueId)
       .then(setBrands)
       .catch(() => setBrandsError(true));
-  }, []);
+  }, [selectedBoutiqueId]);
   useEffect(() => {
     fetchBrands();
   }, [fetchBrands]);
+
+  /* Changement de boutique d'attribution : les catégories et les marques
+     disponibles changent avec elle. On repart d'une sélection vide pour ne
+     pas rattacher le produit à une catégorie qui appartient à une autre
+     boutique (le schéma d'attributs en dépend). */
+  useEffect(() => {
+    set("categoryId", "");
+    set("brandId", "");
+    set("newCategory", "");
+    set("newBrand", "");
+  }, [selectedBoutiqueId]);
 
   useEffect(() => {
     const targetBoutiqueId = selectedBoutiqueId || getBoutiqueId();
@@ -293,6 +341,15 @@ function NouveauProduitForm() {
         (!v.name.trim() || !v.value.trim())
     );
     if (badVariant) errs.variants = "Chaque variante doit avoir un type et une valeur.";
+    // Attributs obligatoires du schéma de la catégorie
+    const missingRequired = (schema ?? []).filter(
+      (a) => a.isRequired && !String(attributeValues[a.key] ?? "").trim(),
+    );
+    if (missingRequired.length) {
+      errs.attributes = `Fiche technique incomplète : ${missingRequired
+        .map((a) => a.label)
+        .join(", ")}.`;
+    }
     return errs;
   };
 
@@ -321,12 +378,18 @@ function NouveauProduitForm() {
     try {
       let categoryId = form.categoryId || undefined;
       if (categoryCreating) {
-        const created = await dashboardService.createCategory(form.newCategory.trim());
+        const created = await dashboardService.createCategory(
+          form.newCategory.trim(),
+          selectedBoutiqueId || undefined,
+        );
         categoryId = created.id;
       }
       let brandId = form.brandId || undefined;
       if (brandCreating) {
-        const created = await dashboardService.createBrand(form.newBrand.trim());
+        const created = await dashboardService.createBrand(
+          form.newBrand.trim(),
+          selectedBoutiqueId || undefined,
+        );
         brandId = created.id;
       }
       const cleanVariants = variants
@@ -343,6 +406,16 @@ function NouveauProduitForm() {
           ...(v.image.trim() ? { image: v.image.trim() } : {}),
         }));
 
+      // Valeurs d'attributs : uniquement les champs du schéma renseignés
+      const cleanAttributes = (schema ?? [])
+        .map((a) => ({ key: a.key, value: String(attributeValues[a.key] ?? "").trim() }))
+        .filter((a) => a.value !== "")
+        .map((a) => ({
+          key: a.key,
+          value:
+            a.value === "true" ? true : a.value === "false" ? false : a.value,
+        }));
+
       const draft: NewProductDraft = {
         name: form.name.trim(),
         description: form.description.trim() || undefined,
@@ -356,6 +429,7 @@ function NouveauProduitForm() {
         brandId,
         images: images.length ? images : undefined,
         variants: cleanVariants.length ? cleanVariants : undefined,
+        attributes: cleanAttributes.length ? cleanAttributes : undefined,
         ...(selectedBoutiqueId ? { boutiqueId: selectedBoutiqueId } : {}),
       };
 
@@ -667,6 +741,80 @@ function NouveauProduitForm() {
               )}
             </div>
           </DashboardCard>
+
+          {/* Fiche technique — le schéma décidé par la plateforme pour cette
+              catégorie. Le vendeur le remplit, il ne l'invente pas. */}
+          {schema && schema.length > 0 && (
+            <DashboardCard
+              id="produit-attributes"
+              className="flex flex-col gap-5 p-6 border-blue-100 shadow-sm"
+            >
+              <SectionHeader
+                icon="tag"
+                title="Fiche technique"
+                description="Ces informations sont décidées par la plateforme pour cette catégorie. Elles apparaîtront sur la page produit et alimenteront les filtres du catalogue."
+              />
+              <div className="grid gap-4 sm:grid-cols-2">
+                {schema.map((attribute) => (
+                  <Field
+                    key={attribute.key}
+                    label={`${attribute.label}${attribute.isRequired ? " *" : ""}`}
+                    hint={attribute.description ?? undefined}
+                  >
+                    {attribute.dataType === "ENUM" ? (
+                      <SelectInput
+                        id={`attr-${attribute.key}`}
+                        value={attributeValues[attribute.key] ?? ""}
+                        onChange={(e) => setAttribute(attribute.key, e.target.value)}
+                      >
+                        <option value="">— Choisir —</option>
+                        {attribute.options.map((o) => (
+                          <option key={o.id} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </SelectInput>
+                    ) : attribute.dataType === "BOOLEAN" ? (
+                      <SelectInput
+                        id={`attr-${attribute.key}`}
+                        value={attributeValues[attribute.key] ?? ""}
+                        onChange={(e) => setAttribute(attribute.key, e.target.value)}
+                      >
+                        <option value="">— Choisir —</option>
+                        <option value="true">Oui</option>
+                        <option value="false">Non</option>
+                      </SelectInput>
+                    ) : (
+                      <TextInput
+                        id={`attr-${attribute.key}`}
+                        type={
+                          attribute.dataType === "NUMBER"
+                            ? "number"
+                            : attribute.dataType === "DATE"
+                              ? "date"
+                              : "text"
+                        }
+                        value={attributeValues[attribute.key] ?? ""}
+                        onChange={(e) => setAttribute(attribute.key, e.target.value)}
+                        placeholder={
+                          attribute.dataType === "NUMBER"
+                            ? attribute.unit
+                              ? `Valeur en ${attribute.unit}`
+                              : "Valeur"
+                            : attribute.dataType === "DATE"
+                              ? "AAAA-MM-JJ"
+                              : "Valeur"
+                        }
+                      />
+                    )}
+                  </Field>
+                ))}
+              </div>
+              {errors.attributes && (
+                <p className="text-xs font-semibold text-red-600">{errors.attributes}</p>
+              )}
+            </DashboardCard>
+          )}
 
           {/* Bouton dépliant pour les options avancées */}
           <button

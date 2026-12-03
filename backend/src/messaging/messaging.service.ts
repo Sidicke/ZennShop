@@ -11,6 +11,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { StartConversationDto } from './dto/start-conversation.dto';
 import { MessageCrypto } from '../common/crypto/message-crypto';
+import { TrackingService } from '../tracking/tracking.service';
 
 /** Contexte d'un utilisateur authentifié (HTTP ou WebSocket) */
 export interface Actor {
@@ -26,6 +27,7 @@ export class MessagingService {
     private readonly prisma: PrismaService,
     private readonly notificationsService: NotificationsService,
     private readonly mailService: MailService,
+    private readonly tracking: TrackingService,
   ) {}
 
   async applyDiscountSeller(conversationId: string, sellerId: string, agreedPrice: number) {
@@ -451,6 +453,17 @@ export class MessagingService {
 
     // Notification vendeur (fire-and-forget, jamais bloquant) : uniquement
     // quand le client écrit — le vendeur ne se notifie pas lui-même.
+    await this.tracking.record({
+      kind: 'message.sent',
+      label: `Message dans la conversation ${conversationId.slice(0, 8)}`,
+      actorId: actor.id,
+      actorRole: actor.role,
+      boutiqueId: conversation.boutique.id,
+      targetType: 'conversation',
+      targetId: conversationId,
+      context: { messageId: message.id, senderRole },
+    });
+
     if (actor.role === 'CLIENT') {
       void this.notifySellerNewMessage(conversation, content);
       if (conversation.boutique.email) {

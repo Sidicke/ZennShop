@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { RevenueDataPoint } from "@/types/dashboard";
 import { DashboardCard, CardHeader } from "@/components/dashboard/ui/DashboardCard";
-import { formatCurrency } from "@/lib/utils";
+import { ChartZoom } from "@/components/dashboard/ui/ChartZoom";
+import { cn, formatCurrency } from "@/lib/utils";
 
 interface RevenueChartProps {
   dataPoints: RevenueDataPoint[];
@@ -46,9 +47,8 @@ function buildSmoothSpline(
 
 export default function RevenueChart({ dataPoints }: RevenueChartProps) {
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
-
-  const chartHeight = 180;
-  const chartWidth = 500;
+  // Identifiant unique : le graphique est rendu deux fois (carte + plein écran)
+  const gradientId = `revenueAreaGrad-${useId().replace(/:/g, "")}`;
 
   // Maximum value for scaling (with some headroom)
   const maxVal = useMemo(() => {
@@ -91,24 +91,9 @@ export default function RevenueChart({ dataPoints }: RevenueChartProps) {
   const n = dataPoints.length;
   const step = n > 1 ? n - 1 : 1;
 
-  // Transform coordinates to SVG path string
-  const coordsCurrent = dataPoints.map((d, idx) => ({
-    x: (idx / step) * chartWidth,
-    y: chartHeight - (d.currentPeriodFcfa / maxVal) * chartHeight,
-  }));
-
-  const coordsPrevious = dataPoints.map((d, idx) => ({
-    x: (idx / step) * chartWidth,
-    y: chartHeight - (d.previousPeriodFcfa / maxVal) * chartHeight,
-  }));
-
-  const { path: currentPath, area: areaPath } = buildSmoothSpline(coordsCurrent, chartHeight);
-  const { path: previousPath } = buildSmoothSpline(coordsPrevious, chartHeight);
-
   // Index de survol TOUJOURS borné aux données
   const safeHover = hoverIndex !== null ? Math.min(hoverIndex, n - 1) : null;
   const activePoint = safeHover !== null ? dataPoints[safeHover] : null;
-  const activeCoord = safeHover !== null ? coordsCurrent[safeHover] : null;
   const totalCurrent = dataPoints.reduce((s, d) => s + d.currentPeriodFcfa, 0);
   const totalPrevious = dataPoints.reduce((s, d) => s + d.previousPeriodFcfa, 0);
   const delta = totalPrevious ? ((totalCurrent - totalPrevious) / totalPrevious) * 100 : 0;
@@ -118,6 +103,149 @@ export default function RevenueChart({ dataPoints }: RevenueChartProps) {
     const relX = (e.clientX - rect.left) / rect.width;
     const idx = Math.round(relX * (n - 1));
     setHoverIndex(Math.max(0, Math.min(idx, n - 1)));
+  };
+
+  const content = (expanded: boolean) => {
+    // En plein écran, le cadre s'élargit (1440 × 700) au lieu d'être étiré :
+    // la courbe occupe toute la place, sans bandes vides autour.
+    const width = expanded ? 1440 : 720;
+    const height = expanded ? 700 : 220;
+
+    // Transform coordinates to SVG path string
+    const coordsCurrent = dataPoints.map((d, idx) => ({
+      x: (idx / step) * width,
+      y: height - (d.currentPeriodFcfa / maxVal) * height,
+    }));
+
+    const coordsPrevious = dataPoints.map((d, idx) => ({
+      x: (idx / step) * width,
+      y: height - (d.previousPeriodFcfa / maxVal) * height,
+    }));
+
+    const { path: currentPath, area: areaPath } = buildSmoothSpline(coordsCurrent, height);
+    const { path: previousPath } = buildSmoothSpline(coordsPrevious, height);
+    const activeCoord = safeHover !== null ? coordsCurrent[safeHover] : null;
+
+    // En plein écran, on espace les dates pour qu'elles ne se chevauchent pas
+    const labelStep = expanded ? Math.max(1, Math.ceil(dataPoints.length / 12)) : 1;
+
+    return (
+      <>
+        {/* SVG Chart */}
+        <div
+          className={cn(
+            "relative mt-6 w-full select-none",
+            expanded ? "h-[68vh]" : "h-64"
+          )}
+        >
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            style={{ aspectRatio: `${width} / ${height}` }}
+            className="h-full w-full overflow-visible cursor-crosshair touch-none"
+            onPointerMove={handlePointerMove}
+            onPointerLeave={() => setHoverIndex(null)}
+          >
+            <defs>
+              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#2563eb" stopOpacity="0.25" />
+                <stop offset="60%" stopColor="#2563eb" stopOpacity="0.06" />
+                <stop offset="100%" stopColor="#2563eb" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+
+            {/* Grid lines (horizontal) */}
+            {[0, 0.25, 0.5, 0.75, 1].map((p) => (
+              <line
+                key={p}
+                x1="0"
+                y1={height * p}
+                x2={width}
+                y2={height * p}
+                stroke="rgba(11,22,38,0.06)"
+                strokeDasharray="4 4"
+              />
+            ))}
+
+            {/* Previous Period Line (dashed gray) */}
+            <path
+              d={previousPath}
+              fill="none"
+              stroke="#94a3b8"
+              strokeWidth="2"
+              strokeDasharray="4 4"
+              opacity="0.7"
+            />
+
+            {/* Current Period Area */}
+            <path d={areaPath} fill={`url(#${gradientId})`} />
+
+            {/* Current Period Main Line */}
+            <path
+              d={currentPath}
+              fill="none"
+              stroke="#2563eb"
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+
+            {/* Single Interactive Hover Indicator */}
+            {activeCoord && (
+              <g>
+                <line
+                  x1={activeCoord.x}
+                  y1={0}
+                  x2={activeCoord.x}
+                  y2={height}
+                  stroke="#2563eb"
+                  strokeWidth="1.5"
+                  strokeDasharray="3 3"
+                  opacity="0.45"
+                />
+                <circle
+                  cx={activeCoord.x}
+                  cy={activeCoord.y}
+                  r="8"
+                  fill="#2563eb"
+                  opacity="0.2"
+                />
+                <circle
+                  cx={activeCoord.x}
+                  cy={activeCoord.y}
+                  r="4.5"
+                  fill="#2563eb"
+                  stroke="#ffffff"
+                  strokeWidth="2.5"
+                />
+              </g>
+            )}
+          </svg>
+
+          {/* Floating Tooltip card */}
+          {activePoint && safeHover !== null && (
+            <div
+              className="pointer-events-none absolute top-2 z-20 rounded-xl border border-line bg-white p-3 shadow-xl shadow-ink-950/10 transition-all duration-200"
+              style={{
+                left: `${Math.min(Math.max((safeHover / step) * 90, 5), 75)}%`,
+              }}
+            >
+              <p className="font-mono text-[10px] font-semibold uppercase text-gold-strong">{activePoint.date}</p>
+              <p className="mt-0.5 font-display text-sm font-bold text-ink-950">{formatCurrency(activePoint.currentPeriodFcfa)}</p>
+              <p className="text-[10px] text-ink-400">Précédent : {formatCurrency(activePoint.previousPeriodFcfa)}</p>
+            </div>
+          )}
+        </div>
+
+        {/* X-Axis labels — espacés pour rester lisibles si beaucoup de jours */}
+        <div className="flex justify-between border-t border-line pt-3 font-mono text-[11px] text-ink-400">
+          {dataPoints.map((d, idx) =>
+            idx % labelStep === 0 || idx === dataPoints.length - 1 ? (
+              <span key={d.date}>{d.date}</span>
+            ) : null
+          )}
+        </div>
+      </>
+    );
   };
 
   return (
@@ -138,124 +266,28 @@ export default function RevenueChart({ dataPoints }: RevenueChartProps) {
           </>
         }
         action={
-          <div className="flex items-center gap-4 text-xs">
-            <span className="flex items-center gap-1.5 text-ink-600">
-              <span className="h-2 w-2 rounded-full bg-blue-700" />
-              Période actuelle
-            </span>
-            <span className="flex items-center gap-1.5 text-ink-400">
-              <span className="h-2 w-2 rounded-full bg-ink-200" />
-              Période précédente
-            </span>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-4 text-xs">
+              <span className="flex items-center gap-1.5 text-ink-600">
+                <span className="h-2 w-2 rounded-full bg-blue-700" />
+                Période actuelle
+              </span>
+              <span className="flex items-center gap-1.5 text-ink-400">
+                <span className="h-2 w-2 rounded-full bg-ink-200" />
+                Période précédente
+              </span>
+            </div>
+            <ChartZoom
+              title="Chiffre d'affaires cumulé"
+              subtitle="Période actuelle comparée à la période précédente."
+            >
+              {content}
+            </ChartZoom>
           </div>
         }
       />
 
-      {/* SVG Chart */}
-      <div className="relative mt-6 h-64 w-full select-none">
-        <svg
-          viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-          className="h-full w-full overflow-visible cursor-crosshair touch-none"
-          onPointerMove={handlePointerMove}
-          onPointerLeave={() => setHoverIndex(null)}
-        >
-          <defs>
-            <linearGradient id="revenueAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#2563eb" stopOpacity="0.25" />
-              <stop offset="60%" stopColor="#2563eb" stopOpacity="0.06" />
-              <stop offset="100%" stopColor="#2563eb" stopOpacity="0" />
-            </linearGradient>
-          </defs>
-
-          {/* Grid lines (horizontal) */}
-          {[0, 0.25, 0.5, 0.75, 1].map((p) => (
-            <line
-              key={p}
-              x1="0"
-              y1={chartHeight * p}
-              x2={chartWidth}
-              y2={chartHeight * p}
-              stroke="rgba(11,22,38,0.06)"
-              strokeDasharray="4 4"
-            />
-          ))}
-
-          {/* Previous Period Line (dashed gray) */}
-          <path
-            d={previousPath}
-            fill="none"
-            stroke="#94a3b8"
-            strokeWidth="2"
-            strokeDasharray="4 4"
-            opacity="0.7"
-          />
-
-          {/* Current Period Area */}
-          <path d={areaPath} fill="url(#revenueAreaGrad)" />
-
-          {/* Current Period Main Line */}
-          <path
-            d={currentPath}
-            fill="none"
-            stroke="#2563eb"
-            strokeWidth="3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-
-          {/* Single Interactive Hover Indicator */}
-          {activeCoord && (
-            <g>
-              <line
-                x1={activeCoord.x}
-                y1={0}
-                x2={activeCoord.x}
-                y2={chartHeight}
-                stroke="#2563eb"
-                strokeWidth="1.5"
-                strokeDasharray="3 3"
-                opacity="0.45"
-              />
-              <circle
-                cx={activeCoord.x}
-                cy={activeCoord.y}
-                r="8"
-                fill="#2563eb"
-                opacity="0.2"
-              />
-              <circle
-                cx={activeCoord.x}
-                cy={activeCoord.y}
-                r="4.5"
-                fill="#2563eb"
-                stroke="#ffffff"
-                strokeWidth="2.5"
-              />
-            </g>
-          )}
-        </svg>
-
-        {/* Floating Tooltip card */}
-        {activePoint && safeHover !== null && (
-          <div
-            className="pointer-events-none absolute top-2 z-20 rounded-xl border border-line bg-white p-3 shadow-xl shadow-ink-950/10 transition-all duration-200"
-            style={{
-              left: `${Math.min(Math.max((safeHover / step) * 90, 5), 75)}%`,
-            }}
-          >
-            <p className="font-mono text-[10px] font-semibold uppercase text-gold-strong">{activePoint.date}</p>
-            <p className="mt-0.5 font-display text-sm font-bold text-ink-950">{formatCurrency(activePoint.currentPeriodFcfa)}</p>
-            <p className="text-[10px] text-ink-400">Précédent : {formatCurrency(activePoint.previousPeriodFcfa)}</p>
-          </div>
-        )}
-      </div>
-
-      {/* X-Axis labels — espacés pour rester lisibles si beaucoup de jours */}
-      <div className="flex justify-between border-t border-line pt-3 font-mono text-[11px] text-ink-400">
-        {dataPoints.map((d) => (
-          <span key={d.date}>{d.date}</span>
-        ))}
-      </div>
+      {content(false)}
     </DashboardCard>
   );
 }

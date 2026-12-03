@@ -1,6 +1,29 @@
 import { ApiError } from "./http";
 
 /**
+ * Message affiché quand l'API ne répond pas.
+ *
+ * La cause n'est pas la même selon l'environnement, et le message doit le
+ * dire sans mentir :
+ *
+ *   - **développement** : l'API recompile après une modification du code.
+ *     C'est attendu, et ça dure une minute.
+ *   - **production** : personne ne recompile le backend. La cause est un
+ *     incident, une maintenance ou un problème réseau.
+ *
+ * Dans les deux cas, une seule chose est vraie pour l'utilisateur : il n'a
+ * **rien à recharger**. La page réessaie toute seule et se répare dès que le
+ * service répond — c'est ce qui est écrit, pour qu'il n'aille pas chercher
+ * un bouton « Actualiser ».
+ */
+export function serviceDownMessage(): string {
+  if (process.env.NODE_ENV === "production") {
+    return "Service temporairement indisponible — nos équipes sont alertées. Vous n'avez rien à recharger : la page réessaie toute seule et se répare dès que le service répond.";
+  }
+  return "Le service est momentanément injoignable — il redémarre après une modification du code. Patientez une minute : la page réessaiera toute seule.";
+}
+
+/**
  * Traduit les erreurs API brutes en messages professionnels et actionnables :
  * un titre court (ce qui s'est passé) + un message (quoi faire maintenant).
  */
@@ -51,6 +74,13 @@ export function friendlyAuthError(err: unknown): FriendlyError {
           title: "Trop de tentatives",
           message:
             "Par mesure de sécurité, veuillez patienter quelques instants avant de réessayer.",
+        };
+
+      case 0: // Serveur injoignable (réseau / backend arrêté)
+        return {
+          title: "Connexion impossible",
+          message:
+            "Vérifiez votre connexion internet puis réessayez. Si le problème persiste, nos services sont peut-être en maintenance.",
         };
 
       case 401: // Identifiants invalides

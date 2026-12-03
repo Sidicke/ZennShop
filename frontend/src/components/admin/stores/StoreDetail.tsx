@@ -13,6 +13,7 @@ import { Avatar } from "@/components/dashboard/ui/Avatar";
 import type { AdminStoreDetail } from "@/types/admin";
 import { adminService } from "@/services/adminService";
 import { StoreStatusBadge, SubscriptionStatusBadge, PlanBadge } from "./StoreBadges";
+import CategorySchemaPanel from "./CategorySchemaPanel";
 import { InfoRow, StatBox } from "@/components/admin/ui/AdminBits";
 import { VerificationStatusBadge } from "@/components/admin/verification/VerificationBadges";
 
@@ -341,6 +342,11 @@ export function StoreDetail({ store, adminName, onUpdated }: StoreDetailProps) {
           </div>
         )}
       </DashboardCard>
+
+      {/* Catégories de la boutique & qualité des fiches — la taxonomie
+          appartient à la boutique ; la plateforme décrit seulement les
+          informations gouvernées attendues sur ses fiches produits. */}
+      <CategorySchemaPanel boutiqueId={s.id} />
 
       {/* Activité + Historique */}
       <div className="grid gap-6 lg:grid-cols-2">

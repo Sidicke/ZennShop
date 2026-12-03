@@ -22,6 +22,11 @@ import { StorageModule } from './storage/storage.module';
 import { KycModule } from './kyc/kyc.module';
 import { CertificationModule } from './certification/certification.module';
 import { ProductsModule } from './products/products.module';
+import { MetadataModule } from './metadata/metadata.module';
+import { TrackingModule } from './tracking/tracking.module';
+import { MonitoringModule } from './monitoring/monitoring.module';
+import { ModerationModule } from './moderation/moderation.module';
+import { TrafficModule } from './traffic/traffic.module';
 import { SearchModule } from './search/search.module';
 import { UsersModule } from './users/users.module';
 import { PayDunyaModule } from './paydunya/paydunya.module';
@@ -61,6 +66,11 @@ import { HealthController } from './health/health.controller';
     CategoriesModule,
     BrandsModule,
     ProductsModule,
+    MetadataModule,
+    TrackingModule,
+    MonitoringModule,
+    ModerationModule,
+    TrafficModule,
     OrdersModule,
     PayDunyaModule,
     DashboardModule,

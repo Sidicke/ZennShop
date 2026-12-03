@@ -349,6 +349,39 @@ export interface AdminStoreDetail {
   notes: AdminStoreNote[];
 }
 
+/**
+ * Catégories d'une boutique et qualité de leurs fiches.
+ * La taxonomie appartient à la boutique ; la plateforme décrit le schéma
+ * d'attributs attendu et mesure l'écart avec ce qui est réellement saisi.
+ */
+export interface AdminStoreCategory {
+  id: string;
+  name: string;
+  slug: string;
+  productsCount: number;
+  /** Produits actifs de la catégorie */
+  activeProducts: number;
+  /** Produits qui renseignent tous les attributs obligatoires */
+  completeProducts: number;
+  requiredCount: number;
+  attributesCount: number;
+  attributes: Array<{
+    id: string;
+    attributeDefinitionId: string;
+    key: string;
+    label: string;
+    dataType: string;
+    isActive: boolean;
+    isRequired: boolean;
+    displayOrder: number;
+  }>;
+}
+
+export interface AdminStoreCategories {
+  boutique: { id: string; name: string; slug: string };
+  categories: AdminStoreCategory[];
+}
+
 /** Données complètes de la page Stores Management */
 export interface AdminStoresData {
   kpis: {
@@ -537,6 +570,10 @@ export interface AdminOrderAnomaly {
   message: string;
   /** Commande concernée */
   orderId: string;
+  /** Référence lisible de la commande (la liste des commandes est plafonnée) */
+  reference?: string;
+  /** Nom de la boutique concernée */
+  storeName?: string;
 }
 
 /** Données complètes du détail commande (doc 07 — §21 à §24) */
@@ -730,6 +767,8 @@ export interface AdminSubscriptionsData {
   trialsExpiring: AdminTrialExpiring[];
   alerts: AdminRevenueAlert[];
   events: AdminSubscriptionEvent[];
+  /** Nombre réel d'abonnements sur la plateforme (les lignes chargées sont plafonnées) */
+  total: number;
   rows: AdminSubscriptionRow[];
 }
 
@@ -1070,6 +1109,13 @@ export interface AdminSettingsData {
 
 /** Nom de section configurable (clé de `AdminPlatformSettings`) */
 export type AdminSettingsSection = keyof AdminPlatformSettings;
+
+/**
+ * Onglets des Paramètres : les sections de réglages PLUS le vocabulaire des
+ * attributs (ce qui n'est pas un réglage, mais une configuration de la
+ * plateforme).
+ */
+export type AdminSettingsTab = AdminSettingsSection | "attributes";
 
 /* ———————————————————————————————— Admin Profile (doc 02 — §15) ———————————————————————————————— */
 

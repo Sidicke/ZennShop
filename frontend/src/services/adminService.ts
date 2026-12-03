@@ -14,7 +14,7 @@
  */
 
 import { adminApi } from "@/lib/api/admin";
-import { ApiError, authApi, usersApi } from "@/lib/api";
+import { ApiError, authApi, trafficApi, usersApi } from "@/lib/api";
 import type {
   AdminAnalyticsPeriod,
   AdminModerationCase,
@@ -72,6 +72,14 @@ const REPORT_INTENT_TO_STATUS: Record<string, string> = {
   RESOLVED: "RESOLVED",
   REJECTED: "REJECTED",
   ARCHIVED: "RESOLVED",
+};
+
+/** Fenêtre de mesure du trafic, alignée sur la période globale du topbar. */
+const TRAFFIC_WINDOW_DAYS: Record<AdminAnalyticsPeriod, number> = {
+  "7_days": 7,
+  "30_days": 30,
+  "90_days": 90,
+  this_year: 365,
 };
 
 /** Résout un nom de plan ('Pro'…) → planId (les noms viennent du backend) */
@@ -261,6 +269,16 @@ export const adminService = {
   /* ===== Analytics (doc 09) ===== */
   getAnalytics(period: AdminAnalyticsPeriod = "30_days") {
     return adminApi.analytics(period);
+  },
+
+  /** Trafic mesuré — aligné sur la période globale du topbar. */
+  getTraffic(period: AdminAnalyticsPeriod = "30_days") {
+    return trafficApi.summary(TRAFFIC_WINDOW_DAYS[period] ?? 30);
+  },
+
+  /** Trafic mesuré d'une boutique (détail boutique, côté admin). */
+  getBoutiqueTraffic(boutiqueId: string, period: AdminAnalyticsPeriod = "30_days") {
+    return trafficApi.boutique(boutiqueId, TRAFFIC_WINDOW_DAYS[period] ?? 30);
   },
 
   /* ===== Moderation & Security (doc 10) ===== */

@@ -2,11 +2,15 @@
 
 import { Icon, type IconName } from "@/components/dashboard/icons";
 import { cn } from "@/lib/utils";
-import type { AdminSettingsSection } from "@/types/admin";
+import type { AdminSettingsTab } from "@/types/admin";
 
-/** Sections des Paramètres (doc 11 — §3) — ordre = hiérarchie d'importance */
+/**
+ * Sections des Paramètres (doc 11 — §3) — ordre = hiérarchie d'importance.
+ * « Attributs » n'est pas un réglage mais le vocabulaire commun de la
+ * plateforme : les informations gouvernées attendues sur les fiches produits.
+ */
 export const SETTINGS_SECTIONS: Array<{
-  value: AdminSettingsSection;
+  value: AdminSettingsTab;
   label: string;
   icon: IconName;
 }> = [
@@ -16,6 +20,7 @@ export const SETTINGS_SECTIONS: Array<{
   { value: "orders", label: "Commandes", icon: "orders" },
   { value: "subscriptions", label: "Abonnements", icon: "wallet" },
   { value: "catalog", label: "Catalogue & catégories", icon: "basket" },
+  { value: "attributes", label: "Attributs", icon: "tag" },
   { value: "roles", label: "Utilisateurs & rôles", icon: "users" },
   { value: "notifications", label: "Notifications", icon: "bell" },
   { value: "security", label: "Sécurité", icon: "lock" },
@@ -30,8 +35,8 @@ export function SettingsNav({
   active,
   onChange,
 }: {
-  active: AdminSettingsSection;
-  onChange: (s: AdminSettingsSection) => void;
+  active: AdminSettingsTab;
+  onChange: (s: AdminSettingsTab) => void;
 }) {
   return (
     <>

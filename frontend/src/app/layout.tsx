@@ -10,6 +10,8 @@ import { Fraunces, Instrument_Sans, JetBrains_Mono, Manrope } from "next/font/go
 import "./globals.css";
 import SWRProvider from "@/providers/SWRProvider";
 import { CookieConsent } from "@/components/shared/CookieConsent";
+import TrafficBeacon from "@/components/shared/TrafficBeacon";
+import ErrorReporter from "@/components/shared/ErrorReporter";
 import Script from "next/script";
 import { I18nProvider } from "@/lib/i18n";
 
@@ -74,6 +76,10 @@ export default function RootLayout({
         <I18nProvider>
           <SWRProvider>
             {children}
+            {/* Mesure du trafic vitrine (visiteurs, sessions, conversion) */}
+            <TrafficBeacon />
+            {/* Remontée des erreurs navigateur vers l'écran « Santé » */}
+            <ErrorReporter />
             <CookieConsent />
           </SWRProvider>
         </I18nProvider>

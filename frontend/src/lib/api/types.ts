@@ -170,6 +170,10 @@ export interface ApiPublicProduct {
   salesCount?: number;
   rating?: number | null;
   sku?: string | null;
+  /** Fiche technique — métadonnées gouvernées du produit */
+  attributes?: ApiProductAttribute[];
+  /** Métadonnées libres du vendeur (non gouvernées) */
+  extraMetadata?: Record<string, string | number | boolean> | null;
   /** Boutique d'origine — présente dans le catalogue global (accueil client) */
   boutique?: {
     id: string;
@@ -199,6 +203,8 @@ export interface ApiPublicReview {
   rating: number;
   comment: string | null;
   createdAt: string;
+  /** L'avis porte sur un achat vérifié (absent sur les avis historiques). */
+  verifiedPurchase?: boolean;
 }
 
 /**
@@ -238,9 +244,217 @@ export interface ApiProduct {
   brandId: string | null;
   brand: { id: string; name: string; slug: string } | null;
   variants: ApiVariant[];
+  /** Fiche technique — métadonnées gouvernées du produit */
+  attributes: ApiProductAttribute[];
+  /** Catégorie de plateforme (taxonomie marketplace) */
+  platformCategoryId: string | null;
+  platformCategory: { id: string; name: string; slug: string } | null;
+  /** Métadonnées libres du vendeur (non gouvernées par le schéma) */
+  extraMetadata: Record<string, string | number | boolean> | null;
   createdAt: string;
   updatedAt: string;
   _count: { orderItems: number };
+}
+
+/* ===========================================================================
+ * MÉTADONNÉES — registre, schémas, valeurs, journal
+ * ========================================================================= */
+
+/** Type de donnée d'un attribut */
+export type ApiAttributeDataType = "TEXT" | "NUMBER" | "BOOLEAN" | "ENUM" | "DATE";
+
+/** Valeur possible d'un attribut ENUM */
+export interface ApiAttributeOption {
+  id: string;
+  value: string;
+  label: string;
+  displayOrder?: number;
+}
+
+/** Définition d'un attribut (registre de la plateforme) */
+export interface ApiAttribute {
+  id: string;
+  key: string;
+  label: string;
+  description: string | null;
+  dataType: ApiAttributeDataType;
+  unit: string | null;
+  isRequired: boolean;
+  isFilterable: boolean;
+  isSearchable: boolean;
+  isVariantAxis: boolean;
+  isActive: boolean;
+  displayOrder: number;
+  /** Nombre de produits qui portent cet attribut */
+  usageCount: number;
+  options: ApiAttributeOption[];
+  /** Catégories de boutique qui attendent cet attribut */
+  categories: Array<{
+    id: string;
+    categoryId: string;
+    slug: string;
+    name: string;
+    boutiqueId: string;
+    boutiqueName: string;
+    isRequired: boolean;
+    displayOrder: number;
+  }>;
+}
+
+/**
+ * Catégorie DE BOUTIQUE et son schéma d'attributs.
+ * La taxonomie appartient à la boutique : la plateforme n'en impose aucune,
+ * elle décrit seulement les informations gouvernées attendues sur les fiches.
+ */
+export interface ApiShopCategorySchema {
+  id: string;
+  name: string;
+  slug: string;
+  boutiqueId: string;
+  boutiqueName: string;
+  boutiqueSlug: string;
+  boutiqueStatus: string;
+  productsCount: number;
+  requiredCount: number;
+  attributesCount: number;
+  attributes: Array<{
+    id: string;
+    attributeDefinitionId: string;
+    key: string;
+    label: string;
+    dataType: ApiAttributeDataType;
+    isActive: boolean;
+    isRequired: boolean;
+    displayOrder: number;
+  }>;
+}
+
+/** Attribut attendu par une catégorie (schéma) */
+export interface ApiSchemaAttribute {
+  id: string;
+  key: string;
+  label: string;
+  description: string | null;
+  dataType: ApiAttributeDataType;
+  unit: string | null;
+  isRequired: boolean;
+  isFilterable: boolean;
+  isSearchable: boolean;
+  isVariantAxis: boolean;
+  displayOrder: number;
+  options: ApiAttributeOption[];
+}
+
+/** Schéma d'attributs d'une catégorie */
+export interface ApiCategorySchema {
+  category?: {
+    id: string;
+    name: string;
+    slug: string;
+    boutiqueId?: string;
+    boutiqueName?: string;
+  };
+  attributes: ApiSchemaAttribute[];
+}
+
+/** Valeur d'attribut portée par un produit */
+export interface ApiProductAttribute {
+  id: string;
+  key: string;
+  label: string;
+  dataType: ApiAttributeDataType;
+  unit: string | null;
+  value: string | number | boolean | null;
+  /** Valeur formatée pour l'affichage (unité, libellé d'option, oui/non) */
+  displayValue: string;
+}
+
+/** Entrée du journal des modifications */
+export interface ApiChangeLogEntry {
+  id: string;
+  productId: string;
+  actorId: string | null;
+  actorRole: string;
+  action: "CREATE" | "UPDATE" | "DELETE";
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+  source: string;
+  createdAt: string;
+  actor?: { id: string; name: string | null; email: string; role: string } | null;
+}
+
+/** Facette de filtrage du catalogue */
+export interface ApiFacet {
+  id: string;
+  key: string;
+  label: string;
+  dataType: ApiAttributeDataType;
+  unit: string | null;
+  type: "enum" | "range" | "boolean" | "text";
+  values?: Array<{ value: string; label: string; count: number }>;
+  min?: number | null;
+  max?: number | null;
+  count?: number;
+}
+
+/** Dictionnaire de données généré depuis le schéma */
+export interface ApiDataDictionary {
+  generatedAt: string;
+  source: string;
+  database: {
+    models: Array<{
+      name: string;
+      documentation: string | null;
+      primaryKey: string[];
+      uniqueFields: string[][];
+      fields: Array<{
+        name: string;
+        type: string;
+        kind: string;
+        isRequired: boolean;
+        isList: boolean;
+        isId: boolean;
+        isUnique: boolean;
+        hasDefaultValue: boolean;
+        relationName: string | null;
+        documentation: string | null;
+      }>;
+    }>;
+    enums: Array<{ name: string; values: string[] }>;
+  };
+  metadata: {
+    attributes: Array<{
+      id: string;
+      key: string;
+      label: string;
+      description: string | null;
+      dataType: ApiAttributeDataType;
+      unit: string | null;
+      isRequired: boolean;
+      isFilterable: boolean;
+      isSearchable: boolean;
+      isVariantAxis: boolean;
+      isActive: boolean;
+      displayOrder: number;
+      usageCount: number;
+      options: Array<{ value: string; label: string }>;
+      categories: Array<{ slug: string; name: string; isRequired: boolean }>;
+    }>;
+    categories: Array<{
+      id: string;
+      slug: string;
+      name: string;
+      description: string | null;
+      productsCount: number;
+      attributes: Array<{
+        key: string;
+        label: string;
+        dataType: ApiAttributeDataType;
+        isRequired: boolean;
+      }>;
+    }>;
+  };
 }
 
 export interface ApiCategory {
@@ -324,6 +538,8 @@ export interface ApiCreateOrderInput {
   deliveryName?: string;
   deliveryPrice?: number;
   notes?: string;
+  /** Session de navigation qui a produit la commande (mesure de conversion). */
+  sessionId?: string;
   items: ApiCreateOrderItem[];
   acceptedLegalDocs?: Array<{ slug: string; version: string }>;
 }

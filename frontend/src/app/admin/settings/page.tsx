@@ -10,7 +10,8 @@ import { SettingsNav } from "@/components/admin/settings/SettingsNav";
 import { GeneralSection, OrdersSection, StoresSection, VerificationSection } from "@/components/admin/settings/SettingsSectionsPlatform";
 import { CatalogSection, NotificationsSection, SubscriptionsSection } from "@/components/admin/settings/SettingsSectionsBusiness";
 import { AdminsSection, RolesSection, SecuritySection } from "@/components/admin/settings/SettingsSectionsAccess";
-import type { AdminSettingsSection } from "@/types/admin";
+import AttributeRegistry from "@/components/admin/metadata/AttributeRegistry";
+import type { AdminSettingsTab } from "@/types/admin";
 
 /**
  * Platform Settings (doc 11) — le centre de configuration de l'écosystème.
@@ -19,7 +20,7 @@ import type { AdminSettingsSection } from "@/types/admin";
  */
 export default function SettingsPage() {
   const { data, loading, error, refresh, updateSection } = useAdminSettings();
-  const [active, setActive] = useState<AdminSettingsSection>("general");
+  const [active, setActive] = useState<AdminSettingsTab>("general");
 
   return (
     <div className="flex flex-col gap-6">
@@ -74,6 +75,22 @@ export default function SettingsPage() {
             {active === "orders" && <OrdersSection settings={data.settings} onSave={updateSection} />}
             {active === "subscriptions" && <SubscriptionsSection settings={data.settings} onSave={updateSection} />}
             {active === "catalog" && <CatalogSection settings={data.settings} onSave={updateSection} />}
+            {active === "attributes" && (
+              <div className="space-y-4">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-ink-950">
+                    Vocabulaire des attributs
+                  </h2>
+                  <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-500">
+                    Les informations que la plateforme attend comme gouvernées
+                    sur les fiches produits (composition, grammage, mémoire,
+                    écran…). Chaque boutique les applique à ses propres
+                    catégories — la plateforme n&apos;impose aucune taxonomie.
+                  </p>
+                </div>
+                <AttributeRegistry />
+              </div>
+            )}
             {active === "roles" && <RolesSection settings={data.settings} onSave={updateSection} />}
             {active === "notifications" && <NotificationsSection settings={data.settings} onSave={updateSection} />}
             {active === "security" && <SecuritySection settings={data.settings} onSave={updateSection} />}

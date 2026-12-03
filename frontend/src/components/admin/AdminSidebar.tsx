@@ -99,6 +99,17 @@ const NAV_ICONS = {
       <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
     </>
   ),
+  tag: icon(
+    <>
+      <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" />
+      <circle cx="7" cy="7" r="1.1" />
+    </>
+  ),
+  health: icon(
+    <>
+      <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+    </>
+  ),
 };
 
 /** Navigation — regroupée par domaine métier (routes réelles /admin/*) */
@@ -143,6 +154,8 @@ const NAV_GROUPS: Array<{
     group: "Configuration",
     items: [
       { label: "Journal d'activité", href: "/admin/activite", icon: NAV_ICONS.overview },
+      { label: "Suivi des traitements", href: "/admin/suivi", icon: NAV_ICONS.tag },
+      { label: "Santé de la plateforme", href: "/admin/sante", icon: NAV_ICONS.health },
       { label: "Paramètres", href: "/admin/settings", icon: NAV_ICONS.settings },
     ],
   },

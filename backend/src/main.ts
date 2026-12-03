@@ -8,6 +8,7 @@ import { json, raw, urlencoded } from 'express';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { InputSanitizationPipe } from './common/pipes/input-sanitization.pipe';
+import { MonitoringService } from './monitoring/monitoring.service';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
@@ -86,6 +87,21 @@ async function bootstrap() {
     process.exit(1);
   }
 
+  // 3. Stockage : en production, les médias (photos produits, pièces KYC) ne
+  //    peuvent pas vivre sur le disque du conteneur : ils y seraient perdus
+  //    à chaque redéploiement, et les URL servies seraient inaccessibles.
+  //    Le stockage local est un mode de développement, pas un mode de
+  //    production : on refuse de démarrer plutôt que d'accepter une perte.
+  const storageProvider = config.get<string>('STORAGE_PROVIDER')?.trim().toLowerCase() || 'local';
+  if (isProd && storageProvider !== 'r2') {
+    logger.error(
+      `ERREUR DE CONFIGURATION CRITIQUE : STORAGE_PROVIDER=${storageProvider} en production. ` +
+        'Les médias doivent être stockés dans Cloudflare R2 (STORAGE_PROVIDER=r2). ' +
+        'Les fichiers écrits sur le disque du serveur seraient perdus à chaque redéploiement.',
+    );
+    process.exit(1);
+  }
+
   // ── Sécurité HTTP ─────────────────────────────────────────────────────────
 
   // Trust proxy : nécessaire pour que ThrottlerGuard récupère la vraie IP cliente
@@ -132,8 +148,46 @@ async function bootstrap() {
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
+
+  /**
+   * En développement, le frontend est aussi servi sur l'adresse réseau
+   * (`http://192.168.x.x:3001`). Sans cette autorisation, le navigateur
+   * bloque la réponse (CORS) et l'écran affiche « serveur injoignable » alors
+   * que l'API répond parfaitement.
+   */
+  const isAllowedOrigin = (origin: string | undefined): boolean => {
+    if (!origin) return true; // requêtes sans Origin (curl, mobile natif)
+    if (origins.includes(origin)) return true;
+    if (!isProd) {
+      try {
+        const url = new URL(origin);
+        const host = url.hostname;
+        const isPrivateHost =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '::1' ||
+          host === '[::1]' ||
+          /^10\.\d+\.\d+\.\d+$/.test(host) ||
+          /^192\.168\.\d+\.\d+$/.test(host) ||
+          /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host);
+        return url.protocol === 'http:' && isPrivateHost && url.port === '3001';
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
   app.enableCors({
-    origin: origins,
+    origin: (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+      if (isAllowedOrigin(origin)) {
+        callback(null, true);
+      } else {
+        // Pas d'en-tête CORS : le navigateur bloque la réponse (comportement
+        // standard). Une erreur HTTP ici exposerait des informations.
+        callback(null, false);
+      }
+    },
     credentials: true, // nécessaire pour le cookie httpOnly (refresh token)
     methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
   });
@@ -154,7 +208,8 @@ async function bootstrap() {
   );
 
   // Filtre global d'exceptions : assainissement des réponses d'erreur (anti fuite d'info)
-  app.useGlobalFilters(new AllExceptionsFilter(config));
+  // et enregistrement des incidents 5xx pour la supervision.
+  app.useGlobalFilters(new AllExceptionsFilter(config, app.get(MonitoringService)));
 
   // Préfixe global : /api/v1/...
   app.setGlobalPrefix('api/v1');

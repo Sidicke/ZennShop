@@ -22,6 +22,7 @@ import type {
   AdminOverviewData,
   AdminProfileData,
   AdminSettingsData,
+  AdminStoreCategories,
   AdminStoreDetail,
   AdminStoresData,
   AdminSubscriptionDetail,
@@ -82,6 +83,15 @@ export const adminApi = {
       method: "PATCH",
       body: JSON.stringify(body),
     });
+  },
+
+  /**
+   * Catégories d'une boutique et qualité de leurs fiches : le schéma
+   * d'attributs attendu par la plateforme pour chaque catégorie de la
+   * boutique, et l'écart entre ce qui est attendu et ce qui est renseigné.
+   */
+  storeCategories(id: string) {
+    return apiFetch<AdminStoreCategories>(`/admin/stores/${encodeURIComponent(id)}/categories`);
   },
 
   /* ===== Utilisateurs (doc 06) ===== */

@@ -2,6 +2,7 @@
 
 import { cn } from "@/lib/utils";
 import { useTranslation } from "@/lib/i18n";
+import { ChartZoom } from "@/components/dashboard/ui/ChartZoom";
 
 export interface StoreRevenueStat {
   storeId: string;
@@ -24,9 +25,47 @@ export default function MultiStoreRevenueChart({ data = [] }: { data?: StoreReve
   const totalRevenue = data.reduce((s, d) => s + d.revenue, 0);
   const totalOrders = data.reduce((s, d) => s + d.orders, 0);
 
+  const content = (expanded: boolean) => (
+    <div className="flex flex-col gap-4">
+      {data.map((store, i) => {
+        const pct = (store.revenue / maxRevenue) * 100;
+        const colors = STORE_COLORS[i % STORE_COLORS.length];
+        return (
+          <div key={store.storeId}>
+            <div className="mb-1.5 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className={cn("h-2.5 w-2.5 rounded-full", colors.bg)} />
+                <span className="text-sm font-medium text-ink-800">{store.storeName}</span>
+              </div>
+              <div className="flex items-center gap-3 text-right">
+                <span className="font-display text-sm font-bold text-ink-950">{formatPrice(store.revenue)}</span>
+                <span className={cn(
+                  "rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold",
+                  store.growth >= 0 ? "bg-green-100 text-green-700" : "bg-red-100 text-red-600"
+                )}>
+                  {store.growth >= 0 ? "▲" : "▼"} {Math.abs(store.growth)}%
+                </span>
+              </div>
+            </div>
+            <div className={cn("w-full overflow-hidden rounded-full", colors.light, expanded ? "h-5" : "h-2.5")}>
+              <div
+                className={cn("h-full rounded-full transition-all duration-700", colors.bg)}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <div className="mt-1 flex justify-between">
+              <span className="text-[11px] text-ink-400">{store.orders} {store.orders > 1 ? "commandes" : "commande"}</span>
+              <span className="text-[11px] text-ink-400">{totalRevenue > 0 ? ((store.revenue / totalRevenue) * 100).toFixed(1) : "0.0"}% du total</span>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="rounded-2xl border border-line bg-surface p-6">
-      <div className="mb-5 flex items-center justify-between">
+      <div className="mb-5 flex items-center justify-between gap-3">
         <div>
           <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-gold-strong">Revenus par boutique</span>
           <div className="mt-1 flex items-baseline gap-3">
@@ -34,43 +73,12 @@ export default function MultiStoreRevenueChart({ data = [] }: { data?: StoreReve
             <span className="text-xs text-ink-400">{totalOrders} commandes au total</span>
           </div>
         </div>
+        <ChartZoom title="Revenus par boutique" subtitle="Répartition du chiffre d'affaires par boutique.">
+          {content}
+        </ChartZoom>
       </div>
 
-      <div className="flex flex-col gap-4">
-        {data.map((store, i) => {
-          const pct = (store.revenue / maxRevenue) * 100;
-          const colors = STORE_COLORS[i % STORE_COLORS.length];
-          return (
-            <div key={store.storeId}>
-              <div className="mb-1.5 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className={cn("h-2.5 w-2.5 rounded-full", colors.bg)} />
-                  <span className="text-sm font-medium text-ink-800">{store.storeName}</span>
-                </div>
-                <div className="flex items-center gap-3 text-right">
-                  <span className="font-display text-sm font-bold text-ink-950">{formatPrice(store.revenue)}</span>
-                  <span className={cn(
-                    "rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold",
-                    store.growth >= 0 ? "bg-green-100 text-green-700" : "bg-red-100 text-red-600"
-                  )}>
-                    {store.growth >= 0 ? "▲" : "▼"} {Math.abs(store.growth)}%
-                  </span>
-                </div>
-              </div>
-              <div className={cn("h-2.5 w-full overflow-hidden rounded-full", colors.light)}>
-                <div
-                  className={cn("h-full rounded-full transition-all duration-700", colors.bg)}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-              <div className="mt-1 flex justify-between">
-                <span className="text-[11px] text-ink-400">{store.orders} {store.orders > 1 ? "commandes" : "commande"}</span>
-                <span className="text-[11px] text-ink-400">{totalRevenue > 0 ? ((store.revenue / totalRevenue) * 100).toFixed(1) : "0.0"}% du total</span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {content(false)}
     </div>
   );
 }

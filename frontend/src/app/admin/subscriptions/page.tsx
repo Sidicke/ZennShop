@@ -9,7 +9,7 @@ import { MiniStat } from "@/components/dashboard/ui/MiniStat";
 import { EmptyState } from "@/components/dashboard/ui/EmptyState";
 import { TableSkeleton } from "@/components/dashboard/ui/Skeleton";
 import { Icon } from "@/components/dashboard/icons";
-import { cn, timeAgo, formatCurrency } from "@/lib/utils";
+import { cn, timeAgo, formatCurrency, cappedListLabel } from "@/lib/utils";
 import { SubscriptionStatusBadge, PlanBadge } from "@/components/admin/stores/StoreBadges";
 import { BillingCycleBadge } from "@/components/admin/subscriptions/SubscriptionBadges";
 import { RevenueChart } from "@/components/admin/subscriptions/RevenueChart";
@@ -76,6 +76,18 @@ export default function SubscriptionsPage() {
   }, [data, status, query]);
 
   const kpis = data?.kpis;
+
+  /**
+   * Libellé honnête : l'API admin plafonne les lignes renvoyées à 300.
+   */
+  const listLabel = cappedListLabel({
+    shown: filtered.length,
+    loaded: data?.rows.length ?? 0,
+    total: data?.total ?? 0,
+    noun: "abonnement",
+    filtered: Boolean(query.trim()) || status !== "all",
+    defaultSubtitle: "Abonnements de la plateforme",
+  });
 
   return (
     <div className="flex flex-col gap-6">
@@ -311,8 +323,8 @@ export default function SubscriptionsPage() {
       {/* Table des abonnements (doc 08 §11) */}
       <DashboardCard className="p-6">
         <CardHeader
-          title={`${filtered.length} abonnement${filtered.length > 1 ? "s" : ""}`}
-          subtitle={query || status !== "all" ? "Résultat du filtre actif" : "Abonnements de la plateforme"}
+          title={listLabel.title}
+          subtitle={listLabel.subtitle}
         />
 
         {loading || !data ? (

@@ -73,6 +73,10 @@ export interface NewProductDraft {
   images?: string[];
   variants?: NewVariantDraft[];
   boutiqueId?: string;
+  /** Valeurs d'attributs (schéma de catégorie) */
+  attributes?: Array<{ key: string; value: string | number | boolean }>;
+  /** Métadonnées libres du vendeur */
+  extraMetadata?: Record<string, string | number | boolean>;
 }
 
 /** Option de catégorie pour les sélecteurs du dashboard */

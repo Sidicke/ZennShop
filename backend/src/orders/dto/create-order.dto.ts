@@ -69,6 +69,14 @@ export class CreateOrderDto {
   @IsOptional() @IsString() @MaxLength(1000)
   notes?: string;
 
+  /**
+   * Session de navigation qui a produit la commande (beacon de trafic).
+   * Permet de mesurer la conversion : sessions qui convertissent / sessions
+   * qui ont vu la vitrine.
+   */
+  @IsOptional() @IsString() @MaxLength(64)
+  sessionId?: string;
+
   @IsArray() @ArrayMinSize(1) @ValidateNested({ each: true }) @Type(() => CreateOrderItemDto)
   items: CreateOrderItemDto[];
 

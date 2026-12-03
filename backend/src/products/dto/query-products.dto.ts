@@ -20,6 +20,14 @@ export class QueryProductsDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(0)
   maxPrice?: number;
 
+  /**
+   * Filtres par métadonnée : `?attr=couleur:noir&attr=taille:m`.
+   * Le paramètre est répétable ; plusieurs valeurs pour une même clé sont
+   * combinées en OU, plusieurs clés en ET.
+   */
+  @IsOptional() @IsString({ each: true })
+  attr?: string[];
+
   @IsOptional() @IsIn(SORTS)
   sort?: ProductSort;
 

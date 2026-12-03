@@ -14,11 +14,15 @@ import Container from "@/components/ui/Container";
 import BackButton from "@/components/ui/BackButton";
 import ProductCard from "@/components/client/ProductCard";
 import { EmptyState } from "@/components/client/ui/EmptyState";
+import TechnicalSheet from "@/components/marketplace/TechnicalSheet";
+import ReviewForm from "@/components/marketplace/ReviewForm";
+import ReportButton from "@/components/marketplace/ReportButton";
 import {
   IconAlert,
   IconArrowLeft,
   IconBag,
   IconChat,
+  IconCheck,
   IconChevronRight,
   IconPackage,
   IconShield,
@@ -139,6 +143,26 @@ export default function ProductPage({
     const t = window.setTimeout(() => load(), 0);
     return () => window.clearTimeout(t);
   }, [load, retryKey, initialProduct, slug]);
+
+  /**
+   * Rafraîchit **uniquement les avis** après un dépôt.
+   *
+   * On ne passe pas par `load()` : celui-ci vide la fiche le temps du
+   * rechargement, ce qui démonterait le formulaire — et avec lui la
+   * confirmation « merci pour votre avis ».
+   */
+  const refreshReviews = useCallback(() => {
+    const fetcher = storeSlug
+      ? catalogueApi.product(storeSlug, slug)
+      : catalogueApi.productBySlug(slug);
+    fetcher
+      .then((p) => {
+        setProduct((prev) => (prev ? { ...prev, reviews: p.reviews } : p));
+      })
+      .catch(() => {
+        // Le rafraîchissement est cosmétique : l'avis est déjà enregistré.
+      });
+  }, [slug, storeSlug]);
 
   // Groupes de variantes (ex. Taille → S/M/L)
   const groups = useMemo(() => {
@@ -397,6 +421,13 @@ export default function ProductPage({
               {product.description || "Aucune description fournie par le vendeur."}
             </p>
           </div>
+
+          {/* Fiche technique (métadonnées gouvernées) — desktop */}
+          <TechnicalSheet
+            attributes={product.attributes}
+            extraMetadata={product.extraMetadata}
+            className="hidden lg:block"
+          />
         </div>
 
         {/* ——— Panneau d'achat sticky (colonne droite 5/12) ——— */}
@@ -586,6 +617,13 @@ export default function ProductPage({
             </p>
           </div>
 
+          {/* Fiche technique (métadonnées gouvernées) — mobile/tablette */}
+          <TechnicalSheet
+            attributes={product.attributes}
+            extraMetadata={product.extraMetadata}
+            className="lg:hidden"
+          />
+
           {/* Réassurance boutique */}
           <div className="rounded-3xl border border-midnight-950/8 bg-white p-4 shadow-sm">
             <div className="flex items-center justify-between gap-3">
@@ -677,7 +715,15 @@ export default function ProductPage({
                     })}
                   </span>
                 </div>
-                <Stars rating={review.rating} className="mt-2" />
+                <div className="mt-1 flex items-center gap-2">
+                  <Stars rating={review.rating} />
+                  {review.verifiedPurchase && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                      <IconCheck className="h-3 w-3" />
+                      Achat vérifié
+                    </span>
+                  )}
+                </div>
                 {review.comment && (
                   <p className="mt-2.5 text-sm leading-relaxed text-midnight-950/65">
                     {review.comment}
@@ -692,6 +738,24 @@ export default function ProductPage({
               <p className="mt-1 text-xs text-midnight-950/40">Soyez le premier à donner votre avis après l'achat !</p>
             </div>
           )}
+
+          {/* Dépôt d'avis — réservé aux acheteurs vérifiés (décidé par le serveur) */}
+          <div className="mt-6">
+            <ReviewForm
+              productId={product.id}
+              productName={product.slug}
+              onSubmitted={refreshReviews}
+            />
+          </div>
+
+          {/* Signalement — accessible au visiteur, sans compte */}
+          <div className="mt-6 flex justify-end">
+            <ReportButton
+              targetType="PRODUCT"
+              targetId={product.id}
+              targetLabel={product.name}
+            />
+          </div>
         </section>
 
       {/* ——— Produits similaires ——— */}
